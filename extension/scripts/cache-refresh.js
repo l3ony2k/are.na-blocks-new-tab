@@ -1,4 +1,5 @@
 import { buildCache } from "./arena.js";
+import { hasArenaAuthenticationPermission } from "./arena-permission.js";
 import { CACHE_VERSION, MESSAGES, STORAGE_KEYS } from "./constants.js";
 import { runtime, storage } from "./extension-api.js";
 import { getArenaAuth, getCache, getSettings, saveCache, saveCacheMeta } from "./storage.js";
@@ -10,13 +11,14 @@ const RUNTIME_ROUTE_UNAVAILABLE = /receiving end|message port closed|did not ret
 const refreshLocal = async ({ testOnly = false, settingsOverride = null } = {}) => {
     const settings = settingsOverride || (await getSettings());
     const auth = await getArenaAuth();
+    const authenticationAllowed = !auth.token || await hasArenaAuthenticationPermission();
     const cache = await buildCache({
         channelSlugs: settings.channelSlugs,
-        accountChannelSlugs: settings.accountChannelSlugs,
+        accountChannelSlugs: authenticationAllowed ? settings.accountChannelSlugs : [],
         blockIds: settings.blockIds,
         filters: settings.filters,
-        includeFeed: settings.includeFeed,
-        token: auth.token
+        includeFeed: authenticationAllowed && settings.includeFeed,
+        token: authenticationAllowed ? auth.token : ""
     });
 
     if (!testOnly) {

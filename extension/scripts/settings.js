@@ -1,7 +1,7 @@
 import { BLOCK_TYPES, CACHE_STATE, DEFAULT_SETTINGS, STORAGE_KEYS, TILE_SIZE_OPTIONS } from "./constants.js";
 import { storage } from "./extension-api.js";
 import {
-    clearArenaAuth,
+    clearArenaAccountState,
     clearCache,
     getArenaAuth,
     getSettings,
@@ -9,6 +9,7 @@ import {
     saveSettings
 } from "./storage.js";
 import { connectArenaAccount, loadArenaAccountCatalog } from "./arena-account.js";
+import { requestArenaAuthenticationPermission } from "./arena-permission.js";
 import { createBarEditor } from "./bar-customization.js";
 import { canonicalizeSettings, classifySettingsChanges } from "./settings-model.js";
 import { applyTheme } from "./theme.js";
@@ -507,9 +508,19 @@ async function handleConnectArena(event) {
     if (state.working) {
         return;
     }
+    const token = elements.arenaToken?.value?.trim() || "";
+    if (!token) {
+        showStatus("Connection failed: Enter an Are.na personal access token.");
+        return;
+    }
     updateWorking(true, "Connecting to Are.na...");
     try {
-        const auth = await connectArenaAccount(elements.arenaToken?.value || "");
+        const permissionGranted = await requestArenaAuthenticationPermission();
+        if (!permissionGranted) {
+            showStatus("Connection cancelled. Authentication data permission was not granted.");
+            return;
+        }
+        const auth = await connectArenaAccount(token);
         state.auth = await saveArenaAuth(auth);
         if (elements.arenaToken) {
             elements.arenaToken.value = "";
@@ -533,16 +544,11 @@ async function handleDisconnectArena(event) {
     }
     updateWorking(true, "Disconnecting Are.na account...");
     try {
-        await clearArenaAuth();
+        state.settings = await clearArenaAccountState();
         state.auth = { ...EMPTY_AUTH };
         state.ownedChannels = [];
         state.followedChannels = [];
         state.catalogLoaded = false;
-        state.settings = await saveSettings({
-            ...state.settings,
-            includeFeed: false,
-            accountChannelSlugs: []
-        });
         renderAccountState();
         renderAccountCatalog(new Set());
         updateDirtyState();
@@ -789,6 +795,22 @@ function handleStorageChange(changes, area) {
             state.settings = settings;
             populateForm();
             updateTheme(state.settings.theme);
+            updateDirtyState();
+        });
+    }
+    if (changes[STORAGE_KEYS.arenaAuth]) {
+        getArenaAuth().then((auth) => {
+            state.auth = auth;
+            if (!auth.token) {
+                state.ownedChannels = [];
+                state.followedChannels = [];
+                state.catalogLoaded = false;
+                if (elements.includeFeed) {
+                    elements.includeFeed.checked = false;
+                }
+                renderAccountCatalog(new Set());
+            }
+            renderAccountState();
             updateDirtyState();
         });
     }

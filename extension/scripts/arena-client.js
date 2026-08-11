@@ -1,4 +1,5 @@
 import { ARENA_API_ROOT } from "./constants.js";
+import { assertArenaAuthenticationPermission } from "./arena-permission.js";
 
 const JSON_HEADERS = { Accept: "application/json" };
 const MAX_RETRIES = 3;
@@ -22,9 +23,10 @@ const buildQuery = (params = {}) => {
     return query ? `?${query}` : "";
 };
 
-const buildHeaders = (token) => {
+const buildHeaders = async (token) => {
     const headers = { ...JSON_HEADERS };
     if (typeof token === "string" && token.trim()) {
+        await assertArenaAuthenticationPermission();
         headers.Authorization = `Bearer ${token.trim()}`;
     }
     return headers;
@@ -36,7 +38,7 @@ export const fetchArenaJson = async (path, { signal, token } = {}) => {
     for (let attempt = 0; attempt <= MAX_RETRIES; attempt += 1) {
         try {
             const response = await fetch(`${ARENA_API_ROOT}${path}`, {
-                headers: buildHeaders(token),
+                headers: await buildHeaders(token),
                 signal
             });
 

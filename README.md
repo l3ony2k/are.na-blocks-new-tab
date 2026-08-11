@@ -6,11 +6,28 @@
 This extension replaces the browser’s default new tab with a grid of random Are.na blocks sourced from your favourite channels. Out of the box it shows one block at a time pulled from the `ephemeral-visions` and `device-gadget` channels, and it keeps your existing bookmarks accessible with a scrollable strip and nested folder menus (overflowing items sit behind a `⋯` button).
 
 ## Installation
-- **Chrome Web Store:** Visit the listing for “are.na blocks new tab” and click `Add to Chrome`. The extension starts working immediately after the install prompt.
-- **Manual install (development builds):**
-  1. Clone or download this repository.
-  2. Open `chrome://extensions/`, enable *Developer mode*, and choose *Load unpacked*.
-  3. Select the `extension/` directory to load the unpacked build. Reload the page after pulling updates.
+
+- **Chrome Web Store:** Visit the listing for “are.na blocks new tab” and click `Add to Chrome`.
+- **Release packages:** Each GitHub Release includes unsigned Chrome and Firefox ZIP files.
+
+## Development
+
+The shared source is in `extension/`. Its manifest is the canonical Chrome manifest.
+
+- **Chrome:** Open `chrome://extensions/`, enable *Developer mode*, choose *Load unpacked*, and select `extension/`.
+- **Desktop Firefox 140+:** Run the packaging command below, open `about:debugging`, choose *This Firefox* then *Load Temporary Add-on*, and select `dist/firefox/manifest.json`.
+- **Syntax check:** Run `node --check extension/scripts/<file>.js` for an individual module. The packaging script checks every JavaScript module automatically.
+- **Firefox development:** After packaging, Mozilla's optional tooling can run the generated build with `web-ext run --source-dir dist/firefox`.
+
+## Packaging
+
+PowerShell 7 and Node.js are required. Generate both browser builds and root-correct unsigned ZIPs with:
+
+```powershell
+pwsh -File scripts/package-extension.ps1
+```
+
+The command safely recreates only `dist/chrome/`, `dist/firefox/`, and the versioned archives. For version `0.2.0`, it produces `dist/abnt-chrome-v0.2.0.zip` and `dist/abnt-firefox-v0.2.0.zip`. Everything under `dist/` is generated and ignored by Git.
 
 ## Using the New Tab
 - Open a new tab to see a fresh block; the layout adapts automatically to the viewport and your display settings.

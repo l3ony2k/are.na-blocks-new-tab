@@ -1,0 +1,50 @@
+name: Package browser release
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out release tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.release.tag_name }}
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Validate release tag
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          $version = (Get-Content -Raw extension/manifest.json | ConvertFrom-Json).version
+          if ($env:RELEASE_TAG -cne "v$version") {
+              throw "Release tag $env:RELEASE_TAG does not match extension version v$version."
+          }
+          "EXTENSION_VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Package Chrome and Firefox
+        shell: pwsh
+        run: pwsh -File scripts/package-extension.ps1 -ExpectedVersion $env:EXTENSION_VERSION
+
+      - name: Lint Firefox package
+        run: npx --yes web-ext@10.6.0 lint --source-dir dist/firefox
+
+      - name: Upload release packages
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          gh release upload "$RELEASE_TAG" \
+            "dist/abnt-chrome-v${EXTENSION_VERSION}.zip" \
+            "dist/abnt-firefox-v${EXTENSION_VERSION}.zip" \
+            --clobber

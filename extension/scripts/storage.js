@@ -100,3 +100,16 @@ export const saveArenaAuth = async ({ token, user }) => {
 export const clearArenaAuth = async () => {
     await storage.remove(STORAGE_KEYS.arenaAuth);
 };
+
+export const clearArenaAccountState = async () => {
+    await clearArenaAuth();
+    const settings = await getSettings();
+    if (!settings.includeFeed && !settings.accountChannelSlugs.length) {
+        return settings;
+    }
+    return saveSettings({
+        ...settings,
+        includeFeed: false,
+        accountChannelSlugs: []
+    });
+};

@@ -28,6 +28,7 @@ function promisify(namespace, methodName) {
 }
 
 export const extensionApi = api;
+export const isFirefox = Boolean(api.runtime?.getManifest?.().browser_specific_settings?.gecko);
 
 export const storage = {
     get: promisify(api.storage.local, "get"),
@@ -40,10 +41,22 @@ export const storage = {
 export const runtime = {
     sendMessage: promisify(api.runtime, "sendMessage"),
     getURL: (...args) => api.runtime.getURL(...args),
+    getManifest: (...args) => api.runtime.getManifest(...args),
     onMessage: api.runtime.onMessage,
     onInstalled: api.runtime.onInstalled,
     onStartup: api.runtime.onStartup
 };
+
+export const permissions = api.permissions
+    ? {
+          request: promisify(api.permissions, "request"),
+          remove: promisify(api.permissions, "remove"),
+          contains: promisify(api.permissions, "contains"),
+          getAll: promisify(api.permissions, "getAll"),
+          onAdded: api.permissions.onAdded,
+          onRemoved: api.permissions.onRemoved
+      }
+    : null;
 
 export const bookmarks = api.bookmarks
     ? {

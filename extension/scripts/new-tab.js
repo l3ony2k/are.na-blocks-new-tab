@@ -15,8 +15,8 @@ const BOOKMARK_MENU_OFFSET = 4;
 const BOOKMARK_SUBMENU_OFFSET = 6;
 const BOOKMARK_OVERFLOW_TOLERANCE = 2;
 const USER_AGENT = typeof navigator === "object" && typeof navigator.userAgent === "string" ? navigator.userAgent.toLowerCase() : "";
-const IS_FIREFOX = USER_AGENT.includes("firefox");
-const IS_CHROMIUM = !IS_FIREFOX && /chrome|chromium|crios|edg|opr|vivaldi/.test(USER_AGENT);
+const IS_CHROMIUM = /chrome|chromium|crios|edg|opr|vivaldi/.test(USER_AGENT);
+const BOOKMARK_ICON_URL = runtime.getURL("assets/bookmark.svg");
 
 /**
  * Maps error messages to short, button-friendly labels.
@@ -366,31 +366,22 @@ function getLocalBookmarkFaviconUrl(pageUrl) {
       console.warn("Failed to build favicon URL", error);
     }
   }
-  if (IS_FIREFOX) {
-    return `chrome://favicon/size/32@1x/${pageUrl}`;
-  }
   return null;
-}
-
-function getRemoteBookmarkFaviconUrl(pageUrl) {
-  return `https://www.google.com/s2/favicons?sz=32&domain_url=${encodeURIComponent(pageUrl || "")}`;
 }
 
 function setBookmarkFaviconSource(img, pageUrl) {
   if (!img) {
     return;
   }
-  const fallbackUrl = getRemoteBookmarkFaviconUrl(pageUrl);
   const localUrl = getLocalBookmarkFaviconUrl(pageUrl);
   if (localUrl) {
     img.src = localUrl;
     img.onerror = () => {
-      img.onerror = () => img.remove();
-      img.src = fallbackUrl;
+      img.onerror = null;
+      img.src = BOOKMARK_ICON_URL;
     };
   } else {
-    img.src = fallbackUrl;
-    img.onerror = () => img.remove();
+    img.src = BOOKMARK_ICON_URL;
   }
 }
 
