@@ -1,7 +1,7 @@
 import { CACHE_STATE, STORAGE_KEYS } from "./constants.js";
 import { formatRelativeTime } from "./time.js";
 import { bookmarks, runtime, storage } from "./extension-api.js";
-import { chooseRandomBlocks } from "./arena.js";
+import { pickRandom } from "./cache-store.js";
 import { getSettings } from "./storage.js";
 import { applyTheme } from "./theme.js";
 import { runtimeCacheLifecycle } from "./cache-refresh.js";
@@ -55,6 +55,9 @@ const sanitizeErrorLabel = (message) => {
   if (/\(5\d{2}\)/.test(message)) {
     return "Server error";
   }
+  if (lower.includes("quota") || lower.includes("storage limit")) {
+    return "Cache full";
+  }
 
   // Already in progress
   if (lower.includes("already in progress") || lower.includes("busy")) {
@@ -72,12 +75,13 @@ const sanitizeErrorLabel = (message) => {
 
 const state = {
   settings: null,
-  cache: null,
+  overview: null,
   cacheMeta: {
     state: CACHE_STATE.idle,
     lastUpdated: 0,
     lastError: null,
     blockCount: 0,
+    revision: 0,
   },
   currentBlocks: [],
 };
@@ -104,6 +108,7 @@ const elements = {
 };
 
 let resizeTimer = null;
+let renderRequestToken = 0;
 let bookmarkResizeObserver = null;
 const openBookmarkFolders = new Set();
 
@@ -231,12 +236,12 @@ async function init() {
 }
 
 async function hydrateState() {
-  const [{ cache, meta }, settings] = await Promise.all([
+  const [overview, settings] = await Promise.all([
     runtimeCacheLifecycle.read(),
     getSettings(),
   ]);
-  state.cache = cache;
-  state.cacheMeta = { ...state.cacheMeta, ...meta };
+  state.overview = overview;
+  state.cacheMeta = { ...state.cacheMeta, ...overview.status, blockCount: overview.blockCount };
   state.settings = settings;
   applyTheme(state.settings.theme);
   toggleRegions();
@@ -283,7 +288,7 @@ function wireEvents() {
 
 async function renderAll() {
   await renderBookmarks();
-  renderBlocks();
+  await renderBlocks();
   updateCacheStatus();
 }
 
@@ -766,17 +771,17 @@ async function triggerCacheRefresh(reason = "manual") {
   }
 }
 
-function applyCacheSnapshot({ cache, meta }) {
-  state.cache = cache;
+function applyCacheSnapshot(overview) {
+  state.overview = overview;
   state.cacheMeta = {
     ...state.cacheMeta,
-    ...meta,
-    blockCount: cache.blockIds.length,
+    ...overview.status,
+    blockCount: overview.blockCount,
   };
   // A background refresh updates the source pool, not the selection already on screen.
   // Repaint only when the view has no usable block selection yet.
-  if (needsCacheSelection()) {
-    renderBlocks();
+  if (!overview.blockCount || needsCacheSelection()) {
+    void renderBlocks();
   }
   updateCacheStatus();
 }
@@ -787,20 +792,23 @@ function applyCacheMeta(meta) {
     ...(meta || {}),
     blockCount: Number.isFinite(meta?.blockCount)
       ? meta.blockCount
-      : state.cache?.blockIds?.length ?? state.cacheMeta.blockCount ?? 0,
+      : state.overview?.blockCount ?? state.cacheMeta.blockCount ?? 0,
   };
   updateCacheStatus();
 }
 
 function getCacheSourceCounts() {
-  const cache = state.cache || {};
-  const sources = cache.sources || {};
-  const blockCount = cache.blockIds?.length ?? state.cacheMeta.blockCount ?? 0;
+  const overview = state.overview || {};
+  const sources = overview.sources || {};
+  const blockCount = overview.blockCount ?? state.cacheMeta.blockCount ?? 0;
+  const activeTypes = state.settings?.filters?.length ? state.settings.filters : Object.keys(overview.typeCounts || {});
+  const eligibleBlockCount = activeTypes.reduce((total, type) => total + (overview.typeCounts?.[type] || 0), 0);
   const channelCount = Array.isArray(sources.channels) ? sources.channels.length : Array.isArray(state.settings?.channelSlugs) ? state.settings.channelSlugs.length : 0;
   const blockIdCount = Array.isArray(sources.blockIds) ? sources.blockIds.length : Array.isArray(state.settings?.blockIds) ? state.settings.blockIds.length : 0;
   const includesFeed = Boolean(sources.feed ?? state.settings?.includeFeed);
   return {
     blockCount,
+    eligibleBlockCount,
     channelCount,
     blockIdCount,
     includesFeed,
@@ -816,8 +824,8 @@ function updateCacheSummaryTooltip() {
   if (!button) {
     return;
   }
-  const { blockCount, channelCount, blockIdCount, includesFeed } = getCacheSourceCounts();
-  const timestamp = state.cacheMeta.lastUpdated || state.cache?.fetchedAt;
+  const { blockCount, eligibleBlockCount, channelCount, blockIdCount, includesFeed } = getCacheSourceCounts();
+  const timestamp = state.cacheMeta.lastUpdated || state.overview?.fetchedAt;
   const relativeTime = timestamp ? formatRelativeTime(timestamp) : null;
 
   let tooltip;
@@ -827,9 +835,16 @@ function updateCacheSummaryTooltip() {
       tooltip += `\nLast refresh: ${relativeTime}`;
     }
     tooltip += "\nClick to refresh cache.";
+  } else if (!eligibleBlockCount) {
+    tooltip = `${formatCount(blockCount, "block")} cached, but none match the active content filters.`;
+    if (relativeTime) {
+      tooltip += `\nLast refresh: ${relativeTime}`;
+    }
+    tooltip += "\nChange content filters in settings.";
   } else {
     const feedLabel = includesFeed ? " plus your Are.na feed" : "";
-    tooltip = `Randomly picked from ${formatCount(blockCount, "block")}, sourced from ${formatCount(channelCount, "channel")} and ${formatCount(blockIdCount, "specific block", "specific blocks")}${feedLabel}.`;
+    const cachedLabel = eligibleBlockCount === blockCount ? "" : ` (${blockCount} cached total)`;
+    tooltip = `Randomly picked from ${formatCount(eligibleBlockCount, "matching block")}${cachedLabel}, sourced from ${formatCount(channelCount, "channel")} and ${formatCount(blockIdCount, "specific block", "specific blocks")}${feedLabel}.`;
     if (relativeTime) {
       tooltip += `\nLast refresh: ${relativeTime}`;
     }
@@ -971,15 +986,15 @@ function needsCacheSelection() {
     elements.blocksContainer.classList.contains("is-empty");
 }
 
-function renderBlocks() {
+async function renderBlocks() {
+  const requestToken = ++renderRequestToken;
   const container = elements.blocksContainer;
   if (!container) {
     return;
   }
 
-  container.innerHTML = "";
-
-  if (!state.cache?.blockIds?.length) {
+  if (!state.overview?.blockCount) {
+    container.innerHTML = "";
     state.currentBlocks = [];
     state.cacheMeta.blockCount = 0;
     showEmptyState();
@@ -987,15 +1002,27 @@ function renderBlocks() {
   }
 
   const blockCount = Math.max(1, Number(state.settings?.blockCount) || 1);
-  const blocks = chooseRandomBlocks(state.cache, blockCount);
+  let blocks;
+  try {
+    blocks = await pickRandom({ count: blockCount, filters: state.settings?.filters, exclude: [] });
+  } catch (error) {
+    if (requestToken === renderRequestToken) {
+      renderError(error);
+    }
+    return;
+  }
+  if (requestToken !== renderRequestToken) {
+    return;
+  }
+  container.innerHTML = "";
   if (!blocks.length) {
     state.currentBlocks = [];
-    showEmptyState();
+    showEmptyState("No cached blocks match the active content filters.");
     return;
   }
 
   state.currentBlocks = blocks;
-  state.cacheMeta.blockCount = state.cache?.blockIds?.length ?? blocks.length;
+  state.cacheMeta.blockCount = state.overview?.blockCount ?? blocks.length;
   renderLayout(blocks);
 }
 
@@ -1016,7 +1043,7 @@ function renderLayout(blocks) {
   updateCacheStatus();
 }
 
-function showEmptyState() {
+function showEmptyState(message = "Configure channels or blocks in settings to start seeing content.") {
   state.currentBlocks = [];
   const container = elements.blocksContainer;
   const contentArea = elements.contentArea;
@@ -1027,7 +1054,7 @@ function showEmptyState() {
   container.innerHTML = "";
   const emptyState = document.createElement("div");
   emptyState.className = "block-empty";
-  emptyState.textContent = "Configure channels or blocks in settings to start seeing content.";
+  emptyState.textContent = message;
   container.appendChild(emptyState);
   contentArea.classList.remove("is-scroll-y", "is-scroll-x");
   contentArea.style.overflow = "hidden";
@@ -1238,7 +1265,7 @@ function formatLinkLabel(url) {
 
 function getCacheLedStatus() {
   const status = state.cacheMeta?.state || CACHE_STATE.idle;
-  const timestamp = state.cacheMeta.lastUpdated || state.cache?.fetchedAt;
+  const timestamp = state.cacheMeta.lastUpdated || state.overview?.fetchedAt;
 
   if (status === CACHE_STATE.error) {
     return "error";
@@ -1246,6 +1273,10 @@ function getCacheLedStatus() {
 
   if (status === CACHE_STATE.working) {
     return "working";
+  }
+
+  if (status === CACHE_STATE.approvalRequired) {
+    return "stale";
   }
 
   if (!timestamp) {
@@ -1293,8 +1324,11 @@ function updateCacheStatus() {
     case CACHE_STATE.error:
       label.textContent = sanitizeErrorLabel(state.cacheMeta.lastError);
       break;
+    case CACHE_STATE.approvalRequired:
+      label.textContent = "Storage approval";
+      break;
     default: {
-      const blockCount = state.cache?.blockIds?.length ?? state.cacheMeta.blockCount ?? 0;
+      const blockCount = state.overview?.blockCount ?? state.cacheMeta.blockCount ?? 0;
       if (blockCount) {
         label.textContent = `${blockCount} block${blockCount === 1 ? "" : "s"}`;
       } else {
@@ -1311,26 +1345,34 @@ function handleStorageChange(changes, area) {
   }
   if (changes[STORAGE_KEYS.settings]) {
     getSettings().then((settings) => {
-      const { displayChanged } = classifySettingsChanges(settings, state.settings);
+      const { displayChanged, selectionChanged } = classifySettingsChanges(settings, state.settings);
       state.settings = settings;
-      if (!displayChanged) {
+      if (!displayChanged && !selectionChanged) {
         return;
       }
-      applyTheme(state.settings.theme);
-      toggleRegions();
-      if (state.currentBlocks.length) {
+      if (displayChanged) {
+        applyTheme(state.settings.theme);
+        toggleRegions();
+      }
+      if (selectionChanged) {
+        void renderBlocks();
+      } else if (state.currentBlocks.length) {
         renderLayout(state.currentBlocks);
       } else {
-        renderBlocks();
+        void renderBlocks();
       }
-      renderBookmarks();
+      if (displayChanged) {
+        renderBookmarks();
+      }
     });
   }
-  if (changes[STORAGE_KEYS.cache]) {
-    runtimeCacheLifecycle.read().then(applyCacheSnapshot);
-  } else if (changes[STORAGE_KEYS.cacheMeta]?.newValue) {
-    applyCacheMeta(changes[STORAGE_KEYS.cacheMeta].newValue);
-  } else if (changes[STORAGE_KEYS.cacheMeta]) {
+  if (changes[STORAGE_KEYS.cacheState]?.newValue) {
+    const previousRevision = state.cacheMeta.revision;
+    applyCacheMeta(changes[STORAGE_KEYS.cacheState].newValue);
+    if (changes[STORAGE_KEYS.cacheState].newValue.revision !== previousRevision) {
+      runtimeCacheLifecycle.read().then(applyCacheSnapshot);
+    }
+  } else if (changes[STORAGE_KEYS.cacheState]) {
     runtimeCacheLifecycle.read().then(applyCacheSnapshot);
   }
 }

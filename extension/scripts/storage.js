@@ -1,37 +1,24 @@
+import { CACHE_STATE, LEGACY_CACHE_KEYS, STORAGE_KEYS } from "./constants.js";
 import { storage } from "./extension-api.js";
-import { CACHE_VERSION, STORAGE_KEYS } from "./constants.js";
 import { canonicalizeSettings } from "./settings-model.js";
 
-const DEFAULT_CACHE = {
-    version: CACHE_VERSION,
-    fetchedAt: 0,
-    blockIds: [],
-    blocksById: {},
-    sources: {
-        channels: [],
-        manualChannels: [],
-        accountChannels: [],
-        feed: false,
-        blockIds: []
-    }
-};
-
-const DEFAULT_CACHE_META = {
-    state: "idle",
-    lastUpdated: 0,
-    lastError: null,
-    blockCount: 0
-};
-
-const DEFAULT_ARENA_AUTH = {
+const DEFAULT_ARENA_AUTH = Object.freeze({
     token: "",
     user: null
-};
+});
+
+export const DEFAULT_CACHE_STATE = Object.freeze({
+    state: CACHE_STATE.idle,
+    revision: 0,
+    lastUpdated: 0,
+    lastAttemptedAt: 0,
+    lastError: null,
+    pendingEstimate: null
+});
 
 export const getSettings = async () => {
     const raw = await storage.get(STORAGE_KEYS.settings);
-    const stored = raw?.[STORAGE_KEYS.settings];
-    return canonicalizeSettings(stored || undefined);
+    return canonicalizeSettings(raw?.[STORAGE_KEYS.settings] || undefined);
 };
 
 export const saveSettings = async (settings) => {
@@ -40,41 +27,24 @@ export const saveSettings = async (settings) => {
     return payload;
 };
 
-export const getCache = async () => {
-    const raw = await storage.get([STORAGE_KEYS.cache, STORAGE_KEYS.cacheMeta]);
-    const storedCache = raw?.[STORAGE_KEYS.cache];
-    const storedMeta = raw?.[STORAGE_KEYS.cacheMeta];
-    const cache = storedCache?.version === CACHE_VERSION ? storedCache : { ...DEFAULT_CACHE };
-    const blockCount = Array.isArray(cache.blockIds) ? cache.blockIds.length : 0;
-    const meta = {
-        ...DEFAULT_CACHE_META,
-        ...(storedMeta || {}),
-        lastUpdated: storedMeta?.lastUpdated || cache.fetchedAt || 0,
-        blockCount
-    };
-    
-    return {
-        cache,
-        meta
-    };
+export const getCacheState = async () => {
+    const raw = await storage.get(STORAGE_KEYS.cacheState);
+    const value = raw?.[STORAGE_KEYS.cacheState];
+    return value && typeof value === "object"
+        ? { ...DEFAULT_CACHE_STATE, ...value }
+        : { ...DEFAULT_CACHE_STATE };
 };
 
-export const saveCache = async (cache) => {
-    await storage.set({ [STORAGE_KEYS.cache]: { ...cache, version: CACHE_VERSION } });
+export const updateCacheState = async (changes) => {
+    const current = await getCacheState();
+    const next = { ...current, ...changes };
+    await storage.set({ [STORAGE_KEYS.cacheState]: next });
+    return next;
 };
 
-export const saveCacheMeta = async (meta) => {
-    const raw = await storage.get(STORAGE_KEYS.cacheMeta);
-    const current = {
-        ...DEFAULT_CACHE_META,
-        ...(raw?.[STORAGE_KEYS.cacheMeta] || {})
-    };
-    await storage.set({ [STORAGE_KEYS.cacheMeta]: { ...current, ...meta } });
-};
+export const removeCacheState = () => storage.remove(STORAGE_KEYS.cacheState);
 
-export const clearCache = async () => {
-    await storage.remove([STORAGE_KEYS.cache, STORAGE_KEYS.cacheMeta, STORAGE_KEYS.bootstrap]);
-};
+export const removeLegacyCache = () => storage.remove(LEGACY_CACHE_KEYS);
 
 export const getArenaAuth = async () => {
     const raw = await storage.get(STORAGE_KEYS.arenaAuth);
@@ -97,9 +67,7 @@ export const saveArenaAuth = async ({ token, user }) => {
     return payload;
 };
 
-export const clearArenaAuth = async () => {
-    await storage.remove(STORAGE_KEYS.arenaAuth);
-};
+export const clearArenaAuth = () => storage.remove(STORAGE_KEYS.arenaAuth);
 
 export const clearArenaAccountState = async () => {
     await clearArenaAuth();

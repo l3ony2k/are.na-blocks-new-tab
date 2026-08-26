@@ -1,8 +1,9 @@
-import { BLOCK_TYPES, DEFAULT_SETTINGS, TILE_SIZE_OPTIONS } from "./constants.js";
+import { BLOCK_TYPES, DEFAULT_SETTINGS, MIN_CACHE_BUDGET_MB, TILE_SIZE_OPTIONS } from "./constants.js";
 import { normalizeBarLayout, normalizeDateFormat, normalizeTimeFormat } from "./bar-customization.js";
 import { normalizeBlockMetaFields } from "./customization.js";
 
-const SOURCE_FIELDS = ["channelSlugs", "blockIds", "filters", "accountChannelSlugs", "includeFeed"];
+const SOURCE_FIELDS = ["channelSlugs", "blockIds", "accountChannelSlugs", "includeFeed"];
+const SELECTION_FIELDS = ["filters"];
 const DISPLAY_FIELDS = [
     "blockCount",
     "showHeader",
@@ -47,6 +48,13 @@ const normalizeBlockCount = (value) => {
 
 const normalizeBoolean = (value, fallback) => value === undefined ? fallback : Boolean(value);
 
+const normalizeCacheBudgetMb = (value) => {
+    const parsed = Number(value);
+    return Number.isFinite(parsed)
+        ? Math.max(MIN_CACHE_BUDGET_MB, Math.round(parsed))
+        : DEFAULT_SETTINGS.cacheBudgetMb;
+};
+
 export const canonicalizeSettings = (value = DEFAULT_SETTINGS) => {
     const source = value && typeof value === "object" ? value : DEFAULT_SETTINGS;
     const filters = normalizeStringArray(source.filters).filter((filter) => BLOCK_TYPES.includes(filter));
@@ -64,6 +72,7 @@ export const canonicalizeSettings = (value = DEFAULT_SETTINGS) => {
         tileSize: TILE_SIZE_OPTIONS.includes(source.tileSize) ? source.tileSize : DEFAULT_SETTINGS.tileSize,
         includeFeed: Boolean(source.includeFeed),
         accountChannelSlugs: normalizeChannelSlugs(source.accountChannelSlugs),
+        cacheBudgetMb: normalizeCacheBudgetMb(source.cacheBudgetMb),
         barLayout: normalizeBarLayout(source.barLayout),
         dateFormat: normalizeDateFormat(source.dateFormat),
         timeFormat: normalizeTimeFormat(source.timeFormat),
@@ -76,6 +85,7 @@ export const classifySettingsChanges = (next, current) => {
         return {
             changed: true,
             sourcesChanged: true,
+            selectionChanged: true,
             displayChanged: true
         };
     }
@@ -83,10 +93,12 @@ export const classifySettingsChanges = (next, current) => {
     const candidate = canonicalizeSettings(next);
     const saved = canonicalizeSettings(current);
     const sourcesChanged = SOURCE_FIELDS.some((field) => !fieldEquals(field, candidate[field], saved[field]));
+    const selectionChanged = SELECTION_FIELDS.some((field) => !fieldEquals(field, candidate[field], saved[field]));
     const displayChanged = DISPLAY_FIELDS.some((field) => !fieldEquals(field, candidate[field], saved[field]));
     return {
-        changed: sourcesChanged || displayChanged,
+        changed: sourcesChanged || selectionChanged || displayChanged,
         sourcesChanged,
+        selectionChanged,
         displayChanged
     };
 };

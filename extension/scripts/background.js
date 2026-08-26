@@ -1,8 +1,9 @@
 import { addListenerSafe, permissions, runtime } from "./extension-api.js";
 import { hasArenaAuthenticationPermission, isArenaAuthenticationPermissionChange } from "./arena-permission.js";
-import { CACHE_STATE, MESSAGES } from "./constants.js";
-import { clearArenaAccountState, clearCache, getArenaAuth, saveCacheMeta } from "./storage.js";
-import { cacheLifecycle } from "./cache-refresh.js";
+import { clear, initialize } from "./cache-store.js";
+import { MESSAGES } from "./constants.js";
+import { cacheLifecycle, serializeCacheError } from "./cache-refresh.js";
+import { clearArenaAccountState, getArenaAuth } from "./storage.js";
 
 let accountRevocationPromise = null;
 
@@ -12,7 +13,7 @@ const clearRevokedArenaAccount = () => {
     }
     accountRevocationPromise = (async () => {
         await clearArenaAccountState();
-        await clearCache();
+        await clear();
         await cacheLifecycle.refresh({ reason: "authentication-permission-revoked" });
     })().finally(() => {
         accountRevocationPromise = null;
@@ -45,16 +46,18 @@ runtime.onMessage.addListener((message, sender, sendResponse) => {
         .then((result) => sendResponse({ ok: true, summary: result }))
         .catch((error) => {
             console.error("Cache refresh failed", error);
-            sendResponse({ ok: false, error: error.message });
+            sendResponse({ ok: false, error: serializeCacheError(error) });
         });
     return true;
 });
 
 runtime.onInstalled.addListener(async () => {
-    await reconcileArenaAuthenticationPermission();
-    const { cache } = await cacheLifecycle.read();
-    if (!cache.blockIds.length) {
-        await saveCacheMeta({ state: CACHE_STATE.idle, lastUpdated: 0, lastError: null });
+    try {
+        await initialize();
+        await reconcileArenaAuthenticationPermission();
+        await cacheLifecycle.ensureReady();
+    } catch (error) {
+        console.error("Installed cache initialization failed", error);
     }
 });
 

@@ -30,7 +30,6 @@ const buildArenaUrl = (item) => {
     }
     return null;
 };
-
 const normalizeOwner = (owner) => {
     if (!owner) return null;
     return {
@@ -314,19 +313,17 @@ export const buildCache = async ({
     channelSlugs = [],
     accountChannelSlugs = [],
     blockIds = [],
-    filters = BLOCK_TYPES,
     includeFeed = false,
     token = "",
     signal,
     onProgress
 }) => {
-    const allowedTypes = new Set(filters?.length ? filters : BLOCK_TYPES);
     const map = new Map();
     const allChannelSlugs = [...new Set([...channelSlugs, ...accountChannelSlugs].filter(Boolean))];
 
     const addBlocks = (blocks) => {
         for (const block of blocks) {
-            if (allowedTypes.has(block.kind)) {
+            if (BLOCK_TYPES.includes(block.kind || block.type)) {
                 map.set(block.id, block);
             }
         }
@@ -357,24 +354,4 @@ export const buildCache = async ({
             feed: Boolean(includeFeed && token)
         }
     };
-};
-
-export const chooseRandomBlocks = (cache, count = 1, exclude = []) => {
-    const pool = cache?.blockIds || [];
-    if (!pool.length) return [];
-
-    const excludeSet = new Set((exclude || []).map(String));
-    const filtered = pool.filter(id => !excludeSet.has(String(id)));
-    if (!filtered.length) return [];
-
-    const shuffled = [...filtered];
-    for (let i = shuffled.length - 1; i > 0; i--) {
-        const j = Math.floor(Math.random() * (i + 1));
-        [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
-    }
-
-    return shuffled
-        .slice(0, Math.min(count, shuffled.length))
-        .map(id => cache.blocksById[id])
-        .filter(Boolean);
 };

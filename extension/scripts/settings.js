@@ -1,8 +1,15 @@
-import { BLOCK_TYPES, CACHE_STATE, DEFAULT_SETTINGS, STORAGE_KEYS, TILE_SIZE_OPTIONS } from "./constants.js";
+import {
+    BLOCK_TYPES,
+    CACHE_STALE_AFTER_MS,
+    CACHE_STATE,
+    DEFAULT_SETTINGS,
+    MEBIBYTE,
+    STORAGE_KEYS,
+    TILE_SIZE_OPTIONS
+} from "./constants.js";
 import { storage } from "./extension-api.js";
 import {
     clearArenaAccountState,
-    clearCache,
     getArenaAuth,
     getSettings,
     saveArenaAuth,
@@ -15,13 +22,14 @@ import { canonicalizeSettings, classifySettingsChanges } from "./settings-model.
 import { applyTheme } from "./theme.js";
 import { formatRelativeTime } from "./time.js";
 import { runtimeCacheLifecycle } from "./cache-refresh.js";
+import { clear, estimateBrowserStorage, listBlocks } from "./cache-store.js";
 
 const EMPTY_AUTH = { token: "", user: null };
 
 const state = {
     settings: canonicalizeSettings(),
     auth: { ...EMPTY_AUTH },
-    cache: null,
+    overview: null,
     cacheMeta: {
         state: CACHE_STATE.idle,
         lastUpdated: 0,
@@ -32,12 +40,20 @@ const state = {
     ownedTotal: 0,
     followedTotal: 0,
     catalogLoaded: false,
+    manualChannelSlugs: [],
+    manualBlockIds: [],
+    accountChannelSelection: new Set(),
     working: false,
     sourcesDirty: false,
-    displayDirty: false
+    displayDirty: false,
+    poolBlocks: [],
+    poolBlocksOffset: 0,
+    poolBlocksRevision: 0,
+    poolBlocksLoading: false
 };
 
 let settingsScrollFrame = null;
+let cacheClockTimer = null;
 
 const elements = {
     form: document.getElementById("settings-form"),
@@ -66,6 +82,10 @@ const elements = {
     clearCacheDialog: document.getElementById("clear-cache-dialog"),
     clearCacheCancelButton: document.getElementById("clear-cache-cancel"),
     clearCacheConfirmButton: document.getElementById("clear-cache-confirm"),
+    disconnectArenaDialog: document.getElementById("disconnect-arena-dialog"),
+    disconnectArenaCancelButton: document.getElementById("disconnect-arena-cancel"),
+    disconnectArenaConfirmButton: document.getElementById("disconnect-arena-confirm"),
+    saveRefreshButton: document.getElementById("save-refresh"),
     sourceSaveButtons: document.querySelectorAll(".source-save-button"),
     displaySaveButton: document.getElementById("save-display"),
     backButton: document.getElementById("back-button"),
@@ -77,12 +97,49 @@ const elements = {
     arenaToken: document.getElementById("arena-token"),
     connectArenaButton: document.getElementById("connect-arena"),
     disconnectArenaButton: document.getElementById("disconnect-arena"),
+    accountTokenPanel: document.getElementById("account-token-panel"),
     reloadAccountChannelsButton: document.getElementById("reload-account-channels"),
     accountSummary: document.getElementById("account-summary"),
     accountSourcesFieldset: document.getElementById("account-sources-fieldset"),
     ownedChannelPicker: document.getElementById("owned-channel-picker"),
     followedChannelPicker: document.getElementById("followed-channel-picker"),
-    accountChannelNote: document.getElementById("account-channel-note")
+    accountChannelNote: document.getElementById("account-channel-note"),
+    ownedChannelFilter: document.getElementById("owned-channel-filter"),
+    followedChannelFilter: document.getElementById("followed-channel-filter"),
+    channelSlugsTags: document.getElementById("channel-slugs-tags"),
+    blockIdsTags: document.getElementById("block-ids-tags"),
+    currentPoolChannels: document.getElementById("current-pool-channels"),
+    currentPoolBlocks: document.getElementById("current-pool-blocks"),
+    currentPoolChart: document.getElementById("current-pool-chart"),
+    currentPoolTypeLegend: document.getElementById("current-pool-type-legend"),
+    currentPoolChannelCount: document.getElementById("current-pool-channel-count"),
+    currentPoolBlockCount: document.getElementById("current-pool-block-count"),
+    currentPoolTotal: document.getElementById("current-pool-total"),
+    currentPoolSize: document.getElementById("current-pool-size"),
+    currentPoolBudget: document.getElementById("current-pool-budget"),
+    poolBlocksDetails: document.getElementById("pool-blocks-details"),
+    poolShowMoreButton: document.getElementById("pool-show-more"),
+    manageCacheButton: document.getElementById("manage-cache-button"),
+    manageCacheDialog: document.getElementById("manage-cache-dialog"),
+    manageCacheCloseButton: document.getElementById("manage-cache-close"),
+    manageCacheCount: document.getElementById("manage-cache-count"),
+    manageCacheSize: document.getElementById("manage-cache-size"),
+    manageCacheBudgetLabel: document.getElementById("manage-cache-budget-label"),
+    manageBrowserStorage: document.getElementById("manage-browser-storage"),
+    cacheBudgetInput: document.getElementById("cache-budget-mb"),
+    cacheBudgetFeedback: document.getElementById("cache-budget-feedback"),
+    cacheOverBudgetNotice: document.getElementById("cache-over-budget-notice"),
+    saveCacheBudgetButton: document.getElementById("save-cache-budget"),
+    refreshCacheNowButton: document.getElementById("refresh-cache-now"),
+    cacheApprovalNotice: document.getElementById("cache-approval-notice"),
+    reviewCacheApprovalButton: document.getElementById("review-cache-approval"),
+    cacheApprovalDialog: document.getElementById("cache-approval-dialog"),
+    cacheApprovalDescription: document.getElementById("cache-approval-dialog-description"),
+    cacheApprovalQuota: document.getElementById("cache-approval-quota"),
+    cacheApprovalKeepButton: document.getElementById("cache-approval-keep"),
+    cacheApprovalReviewSourcesButton: document.getElementById("cache-approval-review-sources"),
+    cacheApprovalIncreaseButton: document.getElementById("cache-approval-increase"),
+    manualSourcesFieldset: document.getElementById("manual-sources-fieldset")
 };
 
 const TILE_SIZE_LABEL_MAP = {
@@ -92,6 +149,16 @@ const TILE_SIZE_LABEL_MAP = {
     m: "Medium",
     l: "Large",
     xl: "Extra large"
+};
+
+const POOL_TYPE_ORDER = ["Image", "Text", "Link", "Attachment", "Embed", "Channel"];
+const POOL_TYPE_COLORS = {
+    Image: "#d97745",
+    Text: "#3b82a0",
+    Link: "#7b61a8",
+    Attachment: "#5b8c5a",
+    Embed: "#b58a3b",
+    Channel: "#b0526d"
 };
 
 const barEditor = createBarEditor({
@@ -121,6 +188,9 @@ const sanitizeErrorLabel = (message) => {
     if (/\(429\)/.test(message) || lower.includes("rate limit")) {
         return "Rate limited";
     }
+    if (lower.includes("quota") || lower.includes("storage limit")) {
+        return "Local cache is full";
+    }
     const stripped = message.replace(/<[^>]*>/g, "").trim();
     return stripped.length > 60 ? `${stripped.slice(0, 57)}...` : stripped || "Error";
 };
@@ -142,6 +212,7 @@ async function init() {
             requestAnimationFrame(() => scrollToSettingsSection(initialSection, { behavior: "auto", updateHash: false }));
         }
         updateDirtyState();
+        cacheClockTimer = window.setInterval(updateCacheInfo, 60 * 1000);
     } catch (error) {
         console.error("Failed to init settings", error);
         showStatus(`Error: ${sanitizeErrorLabel(error.message)}`);
@@ -149,28 +220,27 @@ async function init() {
 }
 
 async function hydrateState() {
-    const [settings, auth, cacheState] = await Promise.all([
+    const [settings, auth, overview] = await Promise.all([
         getSettings(),
         getArenaAuth(),
         runtimeCacheLifecycle.read()
     ]);
     state.settings = settings;
     state.auth = auth;
-    state.cache = cacheState.cache;
+    state.overview = overview;
     state.cacheMeta = {
         ...state.cacheMeta,
-        ...cacheState.meta,
-        lastUpdated: cacheState.meta.lastUpdated || cacheState.cache.fetchedAt || 0
+        ...overview.status,
+        lastUpdated: overview.status.lastUpdated || overview.fetchedAt || 0
     };
+    state.poolBlocksRevision = overview.status.revision;
+    state.manualChannelSlugs = [...settings.channelSlugs];
+    state.manualBlockIds = [...settings.blockIds];
+    state.accountChannelSelection = new Set(settings.accountChannelSlugs);
 }
 
 function populateForm(settings = state.settings) {
-    if (elements.channelSlugs) {
-        elements.channelSlugs.value = settings.channelSlugs.join(", ");
-    }
-    if (elements.blockIds) {
-        elements.blockIds.value = settings.blockIds.join(", ");
-    }
+    syncManualSourceTags(settings);
     if (elements.blockCount) {
         elements.blockCount.value = String(settings.blockCount);
         updateBlockCountOutput();
@@ -211,6 +281,7 @@ function populateForm(settings = state.settings) {
     updateSettingsAccessWarning();
 
     renderAccountCatalog(new Set(settings.accountChannelSlugs));
+    state.accountChannelSelection = new Set(settings.accountChannelSlugs);
 }
 
 function wireEvents() {
@@ -244,9 +315,22 @@ function wireEvents() {
         checkbox?.addEventListener("change", updateSettingsAccessWarning);
     });
     elements.sourceSaveButtons.forEach((button) => button.addEventListener("click", handleSourcesSave));
+    elements.manageCacheButton?.addEventListener("click", handleManageCacheOpen);
+    elements.manageCacheCloseButton?.addEventListener("click", closeManageCacheDialog);
+    elements.saveCacheBudgetButton?.addEventListener("click", handleSaveCacheBudget);
+    elements.cacheBudgetInput?.addEventListener("input", handleCacheBudgetInput);
+    elements.refreshCacheNowButton?.addEventListener("click", handleRefreshCacheNow);
+    elements.reviewCacheApprovalButton?.addEventListener("click", openCacheApprovalDialog);
+    elements.cacheApprovalKeepButton?.addEventListener("click", closeCacheApprovalDialog);
+    elements.cacheApprovalReviewSourcesButton?.addEventListener("click", handleReviewSources);
+    elements.cacheApprovalIncreaseButton?.addEventListener("click", handleApproveCacheIncrease);
+    elements.poolBlocksDetails?.addEventListener("toggle", handlePoolBlocksToggle);
+    elements.poolShowMoreButton?.addEventListener("click", loadMorePoolBlocks);
     elements.clearCacheButton?.addEventListener("click", handleClearCacheOpen);
     elements.clearCacheCancelButton?.addEventListener("click", handleClearCacheCancel);
     elements.clearCacheConfirmButton?.addEventListener("click", handleClearCacheConfirm);
+    elements.disconnectArenaCancelButton?.addEventListener("click", closeDisconnectArenaDialog);
+    elements.disconnectArenaConfirmButton?.addEventListener("click", handleDisconnectArenaConfirm);
     elements.displaySaveButton?.addEventListener("click", handleDisplaySave);
     elements.backButton?.addEventListener("click", handleBack);
     elements.saveAllButton?.addEventListener("click", handleSaveAll);
@@ -257,7 +341,10 @@ function wireEvents() {
         button.addEventListener("click", handleSettingsNavClick);
     });
     elements.contentArea?.addEventListener("scroll", handleSettingsScroll, { passive: true });
-    window.addEventListener("resize", handleSettingsScroll, { passive: true });
+    window.addEventListener("resize", () => {
+        handleSettingsScroll();
+        renderCurrentPool();
+    }, { passive: true });
     window.addEventListener("hashchange", () => {
         scrollToSettingsSection(readSectionFromHash(), { behavior: getSettingsScrollBehavior(), updateHash: false });
     });
@@ -266,9 +353,18 @@ function wireEvents() {
         control?.addEventListener("input", updateDirtyState);
         control?.addEventListener("change", updateDirtyState);
     });
-    elements.filters.forEach((checkbox) => checkbox.addEventListener("change", updateDirtyState));
+    elements.filters.forEach((checkbox) => checkbox.addEventListener("change", () => {
+        updateDirtyState();
+        renderCurrentPool();
+    }));
     elements.ownedChannelPicker?.addEventListener("change", handleAccountChannelChange);
     elements.followedChannelPicker?.addEventListener("change", handleAccountChannelChange);
+    [elements.channelSlugs, elements.blockIds].forEach((input) => {
+        input?.addEventListener("keydown", handleManualTagKeydown);
+        input?.addEventListener("blur", handleManualTagCommit);
+    });
+    elements.ownedChannelFilter?.addEventListener("input", () => renderAccountCatalog(new Set(getSelectedAccountChannelSlugs())));
+    elements.followedChannelFilter?.addEventListener("input", () => renderAccountCatalog(new Set(getSelectedAccountChannelSlugs())));
 
     storage?.onChanged?.addListener(handleStorageChange);
 }
@@ -350,11 +446,93 @@ function getSelectedTheme() {
     return document.querySelector("input[name='theme']:checked")?.value || DEFAULT_SETTINGS.theme;
 }
 
+function splitManualInput(value) {
+    return String(value || "")
+        .split(/[\s,]+/)
+        .map(item => item.trim())
+        .filter(Boolean);
+}
+
+function getManualTagValues(kind) {
+    return kind === "block" ? state.manualBlockIds : state.manualChannelSlugs;
+}
+
+function setManualTagValues(kind, values) {
+    const unique = [...new Set(values.map(value => String(value).trim()).filter(Boolean))];
+    if (kind === "block") {
+        state.manualBlockIds = unique;
+        renderManualTags(elements.blockIdsTags, unique, kind);
+    } else {
+        state.manualChannelSlugs = unique;
+        renderManualTags(elements.channelSlugsTags, unique, kind);
+    }
+    updateDirtyState();
+}
+
+function syncManualSourceTags(settings) {
+    state.manualChannelSlugs = [...settings.channelSlugs];
+    state.manualBlockIds = [...settings.blockIds];
+    if (elements.channelSlugs) {
+        elements.channelSlugs.value = "";
+    }
+    if (elements.blockIds) {
+        elements.blockIds.value = "";
+    }
+    renderManualTags(elements.channelSlugsTags, state.manualChannelSlugs, "channel");
+    renderManualTags(elements.blockIdsTags, state.manualBlockIds, "block");
+}
+
+function renderManualTags(container, values, kind) {
+    if (!container) {
+        return;
+    }
+    container.replaceChildren();
+    values.forEach((value) => {
+        const tag = document.createElement("span");
+        tag.className = "source-tag";
+        tag.dataset.value = value;
+        const label = document.createElement("span");
+        label.textContent = value;
+        const remove = document.createElement("button");
+        remove.type = "button";
+        remove.className = "source-tag-remove";
+        remove.setAttribute("aria-label", `Remove ${value}`);
+        remove.textContent = "×";
+        remove.addEventListener("click", () => {
+            setManualTagValues(kind, getManualTagValues(kind).filter(item => item !== value));
+        });
+        tag.append(label, remove);
+        container.appendChild(tag);
+    });
+}
+
+function commitManualInput(input, kind) {
+    const values = splitManualInput(input?.value);
+    if (!values.length) {
+        return;
+    }
+    setManualTagValues(kind, [...getManualTagValues(kind), ...values]);
+    input.value = "";
+}
+
+function handleManualTagKeydown(event) {
+    if (event.key !== "Enter" && event.key !== ",") {
+        return;
+    }
+    event.preventDefault();
+    handleManualTagCommit(event);
+}
+
+function handleManualTagCommit(event) {
+    const kind = event.currentTarget === elements.blockIds ? "block" : "channel";
+    commitManualInput(event.currentTarget, kind);
+}
+
 function gatherSourceSettings() {
     const filters = Array.from(document.querySelectorAll("input[name='filters']:checked"), input => input.value);
     return {
-        channelSlugs: elements.channelSlugs?.value || "",
-        blockIds: elements.blockIds?.value || "",
+        channelSlugs: [...state.manualChannelSlugs, ...splitManualInput(elements.channelSlugs?.value)],
+        blockIds: [...state.manualBlockIds, ...splitManualInput(elements.blockIds?.value)],
         filters: filters.length ? filters : [...BLOCK_TYPES],
         includeFeed: Boolean(state.auth.token && elements.includeFeed?.checked),
         accountChannelSlugs: getSelectedAccountChannelSlugs()
@@ -425,20 +603,242 @@ async function handleSourcesSave(event) {
         return;
     }
     const nextSettings = { ...state.settings, ...gatherSourceSettings() };
-    const settingsChanged = classifySettingsChanges(nextSettings, state.settings).changed;
-    updateWorking(true, settingsChanged ? "Saving sources..." : "Refreshing cache...");
+    const changes = classifySettingsChanges(nextSettings, state.settings);
+    const settingsChanged = changes.changed;
+    const shouldRefresh = changes.sourcesChanged || !state.overview?.blockCount || !settingsChanged;
+    updateWorking(true, shouldRefresh ? "Saving sources and refreshing cache..." : "Saving content filters...");
     try {
         if (settingsChanged) {
             state.settings = await saveSettings(nextSettings);
+            syncManualSourceTags(state.settings);
             updateDirtyState();
         }
-        const summary = await runtimeCacheLifecycle.refresh();
-        showStatus(`Cache refreshed with ${summary?.blockCount || 0} block${summary?.blockCount === 1 ? "" : "s"}.`);
+        if (shouldRefresh) {
+            const summary = await runtimeCacheLifecycle.refresh();
+            await refreshOverview();
+            showStatus(`Cache refreshed with ${summary?.blockCount || 0} block${summary?.blockCount === 1 ? "" : "s"}.`);
+        } else {
+            showStatus("Content filters saved. The existing cache was reused.");
+        }
     } catch (error) {
         console.error("Refresh failed", error);
         showStatus(`Refresh failed: ${sanitizeErrorLabel(error.message)}`);
+        if (error?.code === "CACHE_BUDGET_EXCEEDED" || error?.code === "CACHE_QUOTA_EXCEEDED") {
+            await refreshOverview();
+            openCacheApprovalDialog();
+        }
     } finally {
         updateWorking(false);
+    }
+}
+
+async function refreshOverview() {
+    const overview = await runtimeCacheLifecycle.read();
+    applyOverview(overview);
+    return overview;
+}
+
+function applyOverview(overview) {
+    const previousRevision = state.cacheMeta.revision;
+    state.overview = overview;
+    state.cacheMeta = {
+        ...state.cacheMeta,
+        ...overview.status,
+        lastUpdated: overview.status.lastUpdated || overview.fetchedAt || 0
+    };
+    if (overview.status.revision !== previousRevision || !overview.blockCount) {
+        state.poolBlocks = [];
+        state.poolBlocksOffset = 0;
+        state.poolBlocksRevision = overview.status.revision;
+    }
+    updateCacheInfo();
+}
+
+async function handleManageCacheOpen(event) {
+    event?.preventDefault?.();
+    if (state.working || !elements.manageCacheDialog) {
+        return;
+    }
+    elements.manageCacheCount.textContent = String(state.overview?.blockCount || 0);
+    elements.manageCacheSize.textContent = formatBytes(state.overview?.estimatedBytes || 0);
+    elements.manageCacheBudgetLabel.textContent = `${state.settings.cacheBudgetMb} MiB`;
+    elements.cacheBudgetInput.value = String(state.settings.cacheBudgetMb);
+    elements.cacheBudgetInput.setCustomValidity("");
+    elements.cacheBudgetInput.removeAttribute("aria-invalid");
+    setCacheBudgetFeedback();
+    const overBudget = (state.overview?.estimatedBytes || 0) > state.settings.cacheBudgetMb * MEBIBYTE;
+    elements.cacheOverBudgetNotice.hidden = !overBudget;
+    elements.cacheOverBudgetNotice.textContent = overBudget
+        ? "The current cache is over budget. It will remain available, but a comparable refresh needs approval."
+        : "";
+    elements.manageBrowserStorage.textContent = "Checking...";
+    if (typeof elements.manageCacheDialog.showModal === "function") {
+        elements.manageCacheDialog.showModal();
+    } else {
+        elements.manageCacheDialog.setAttribute("open", "");
+    }
+    const estimate = await estimateBrowserStorage();
+    if (!elements.manageCacheDialog.open) {
+        return;
+    }
+    elements.manageBrowserStorage.textContent = estimate && estimate.usage !== null && estimate.quota !== null
+        ? `${formatBytes(estimate.usage)} used of ${formatBytes(estimate.quota)}`
+        : "Unavailable";
+}
+
+function closeManageCacheDialog(event) {
+    event?.preventDefault?.();
+    closeDialog(elements.manageCacheDialog);
+}
+
+async function handleSaveCacheBudget(event) {
+    event.preventDefault();
+    const budgetMb = validateCacheBudgetInput();
+    if (budgetMb === null) {
+        elements.cacheBudgetInput.focus();
+        return;
+    }
+    try {
+        state.settings = await saveSettings({ ...state.settings, cacheBudgetMb: budgetMb });
+        elements.cacheBudgetInput.value = String(state.settings.cacheBudgetMb);
+        elements.manageCacheBudgetLabel.textContent = `${state.settings.cacheBudgetMb} MiB`;
+        setCacheBudgetFeedback(`Budget saved at ${state.settings.cacheBudgetMb} MiB. The current cache was not changed.`, "success");
+        updateCacheInfo();
+        showStatus("Cache budget saved. The current cache was not changed.");
+    } catch (error) {
+        setCacheBudgetFeedback(`Budget could not be saved: ${sanitizeErrorLabel(error.message)}`, "error");
+    }
+}
+
+async function handleRefreshCacheNow(event) {
+    event.preventDefault();
+    const budgetMb = validateCacheBudgetInput();
+    if (budgetMb === null) {
+        elements.cacheBudgetInput.focus();
+        return;
+    }
+    if (budgetMb !== state.settings.cacheBudgetMb) {
+        setCacheBudgetFeedback("Save this budget before refreshing.", "info");
+        elements.saveCacheBudgetButton?.focus();
+        return;
+    }
+    closeManageCacheDialog();
+    await runManualRefresh();
+}
+
+function handleCacheBudgetInput() {
+    const budgetMb = validateCacheBudgetInput({ showValid: false });
+    if (budgetMb !== null && budgetMb !== state.settings.cacheBudgetMb) {
+        setCacheBudgetFeedback("Save this budget to apply it.", "info");
+    } else if (budgetMb !== null) {
+        setCacheBudgetFeedback();
+    }
+}
+
+function validateCacheBudgetInput({ showValid = true } = {}) {
+    const rawValue = elements.cacheBudgetInput?.value?.trim() || "";
+    const budgetMb = Number(rawValue);
+    const valid = rawValue !== "" && Number.isFinite(budgetMb) && budgetMb >= 5;
+    const message = valid ? "" : "Enter a cache budget of at least 5 MiB.";
+    elements.cacheBudgetInput?.setCustomValidity(message);
+    if (valid) {
+        elements.cacheBudgetInput?.removeAttribute("aria-invalid");
+        if (showValid) {
+            setCacheBudgetFeedback();
+        }
+        return budgetMb;
+    }
+    elements.cacheBudgetInput?.setAttribute("aria-invalid", "true");
+    setCacheBudgetFeedback(message, "error");
+    return null;
+}
+
+function setCacheBudgetFeedback(message = "", status = "") {
+    if (!elements.cacheBudgetFeedback) {
+        return;
+    }
+    elements.cacheBudgetFeedback.textContent = message;
+    elements.cacheBudgetFeedback.dataset.state = status;
+    elements.cacheBudgetFeedback.hidden = !message;
+}
+
+async function runManualRefresh() {
+    if (state.working) {
+        return;
+    }
+    updateWorking(true, "Refreshing cache...");
+    try {
+        const summary = await runtimeCacheLifecycle.refresh({ reason: "manual-settings" });
+        await refreshOverview();
+        showStatus(`Cache refreshed with ${summary.blockCount} block${summary.blockCount === 1 ? "" : "s"}.`);
+    } catch (error) {
+        await refreshOverview().catch(() => {});
+        showStatus(`Refresh failed: ${sanitizeErrorLabel(error.message)}`);
+        if (error?.code === "CACHE_BUDGET_EXCEEDED" || error?.code === "CACHE_QUOTA_EXCEEDED") {
+            openCacheApprovalDialog();
+        }
+    } finally {
+        updateWorking(false);
+    }
+}
+
+function openCacheApprovalDialog(event) {
+    event?.preventDefault?.();
+    const pending = state.cacheMeta.pendingEstimate;
+    if (!pending || !elements.cacheApprovalDialog) {
+        return;
+    }
+    closeManageCacheDialog();
+    const estimatedBytes = Number(pending.estimatedBytes) || 0;
+    const blockCount = Number(pending.blockCount) || 0;
+    const budgetBytes = Number(pending.budgetBytes) || state.settings.cacheBudgetMb * MEBIBYTE;
+    elements.cacheApprovalDescription.textContent = `These sources contain ~ ${blockCount} blocks and may use ${formatBytes(estimatedBytes)}. Your current cache budget is ${formatBytes(budgetBytes)}.`;
+    const roundedBudgetMb = Math.max(5, Math.ceil((estimatedBytes / MEBIBYTE) / 5) * 5);
+    elements.cacheApprovalIncreaseButton.textContent = `Increase to ${roundedBudgetMb} MiB and refresh`;
+    const quotaInsufficient = pending.code === "CACHE_QUOTA_EXCEEDED";
+    elements.cacheApprovalQuota.hidden = !quotaInsufficient;
+    elements.cacheApprovalIncreaseButton.hidden = quotaInsufficient;
+    if (typeof elements.cacheApprovalDialog.showModal === "function") {
+        elements.cacheApprovalDialog.showModal();
+    } else {
+        elements.cacheApprovalDialog.setAttribute("open", "");
+    }
+}
+
+function closeCacheApprovalDialog(event) {
+    event?.preventDefault?.();
+    closeDialog(elements.cacheApprovalDialog);
+    elements.reviewCacheApprovalButton?.focus();
+}
+
+function handleReviewSources(event) {
+    event.preventDefault();
+    closeCacheApprovalDialog();
+    elements.manualSourcesFieldset?.scrollIntoView({ behavior: getSettingsScrollBehavior(), block: "start" });
+    elements.channelSlugs?.focus({ preventScroll: true });
+}
+
+async function handleApproveCacheIncrease(event) {
+    event.preventDefault();
+    const pending = state.cacheMeta.pendingEstimate;
+    if (!pending || pending.code === "CACHE_QUOTA_EXCEEDED") {
+        return;
+    }
+    const roundedBudgetMb = Math.max(5, Math.ceil(((Number(pending.estimatedBytes) || 0) / MEBIBYTE) / 5) * 5);
+    state.settings = await saveSettings({ ...state.settings, cacheBudgetMb: roundedBudgetMb });
+    closeCacheApprovalDialog();
+    updateCacheInfo();
+    await runManualRefresh();
+}
+
+function closeDialog(dialog) {
+    if (!dialog?.open) {
+        return;
+    }
+    if (typeof dialog.close === "function") {
+        dialog.close();
+    } else {
+        dialog.removeAttribute("open");
     }
 }
 
@@ -447,6 +847,7 @@ function handleClearCacheOpen(event) {
     if (state.working || !elements.clearCacheDialog || elements.clearCacheDialog.open) {
         return;
     }
+    closeManageCacheDialog();
     if (typeof elements.clearCacheDialog.showModal === "function") {
         elements.clearCacheDialog.showModal();
     } else {
@@ -457,6 +858,7 @@ function handleClearCacheOpen(event) {
 function handleClearCacheCancel(event) {
     event.preventDefault();
     closeClearCacheDialog();
+    elements.manageCacheButton?.focus();
 }
 
 async function handleClearCacheConfirm(event) {
@@ -470,11 +872,11 @@ async function handleClearCacheConfirm(event) {
     }
     updateWorking(true, "Clearing cache...");
     try {
-        await clearCache();
-        const { cache, meta } = await runtimeCacheLifecycle.read();
-        state.cache = cache;
-        state.cacheMeta = meta;
+        await clear();
+        const overview = await runtimeCacheLifecycle.read();
+        applyOverview(overview);
         updateCacheInfo();
+        updateDirtyState();
         cacheCleared = true;
         closeClearCacheDialog();
         showStatus("Cache cleared. Click Save & Refresh to rebuild it.");
@@ -487,7 +889,7 @@ async function handleClearCacheConfirm(event) {
         }
         updateWorking(false);
         if (cacheCleared) {
-            elements.clearCacheButton?.focus();
+            elements.manageCacheButton?.focus();
         }
     }
 }
@@ -537,8 +939,30 @@ async function handleConnectArena(event) {
     }
 }
 
-async function handleDisconnectArena(event) {
+function handleDisconnectArena(event) {
     event.preventDefault();
+    if (state.working) {
+        return;
+    }
+    if (elements.disconnectArenaDialog?.showModal) {
+        elements.disconnectArenaDialog.showModal();
+    } else {
+        elements.disconnectArenaDialog?.setAttribute("open", "");
+    }
+}
+
+function closeDisconnectArenaDialog(event) {
+    event?.preventDefault?.();
+    if (elements.disconnectArenaDialog?.close) {
+        elements.disconnectArenaDialog.close();
+    } else {
+        elements.disconnectArenaDialog?.removeAttribute("open");
+    }
+}
+
+async function handleDisconnectArenaConfirm(event) {
+    event.preventDefault();
+    closeDisconnectArenaDialog();
     if (state.working) {
         return;
     }
@@ -549,10 +973,16 @@ async function handleDisconnectArena(event) {
         state.ownedChannels = [];
         state.followedChannels = [];
         state.catalogLoaded = false;
+        state.accountChannelSelection = new Set();
         renderAccountState();
         renderAccountCatalog(new Set());
         updateDirtyState();
+        await clear();
+        const clearedOverview = await runtimeCacheLifecycle.read();
+        applyOverview(clearedOverview);
+        updateCacheInfo();
         await runtimeCacheLifecycle.refresh();
+        await refreshOverview();
         showStatus("Are.na account disconnected and account sources removed.");
     } catch (error) {
         console.error("Are.na disconnect failed", error);
@@ -602,6 +1032,10 @@ function renderAccountState() {
     const connected = Boolean(state.auth.token && state.auth.user);
     if (elements.accountSummary) {
         elements.accountSummary.innerHTML = "";
+        if (connected && elements.disconnectArenaButton) {
+            elements.disconnectArenaButton.hidden = false;
+            elements.accountSummary.appendChild(elements.disconnectArenaButton);
+        }
         const stateLabel = document.createElement("span");
         stateLabel.className = "account-state";
         stateLabel.textContent = connected
@@ -618,6 +1052,9 @@ function renderAccountState() {
     if (elements.disconnectArenaButton) {
         elements.disconnectArenaButton.hidden = !connected;
     }
+    if (elements.accountTokenPanel) {
+        elements.accountTokenPanel.hidden = connected;
+    }
     if (elements.arenaToken) {
         elements.arenaToken.disabled = connected;
         elements.arenaToken.placeholder = connected ? "Account connected" : "Paste token";
@@ -625,8 +1062,8 @@ function renderAccountState() {
 }
 
 function renderAccountCatalog(selected = new Set(state.settings.accountChannelSlugs)) {
-    renderChannelPicker(elements.ownedChannelPicker, state.ownedChannels, selected, "No owned channels found.");
-    renderChannelPicker(elements.followedChannelPicker, state.followedChannels, selected, "No followed channels found.");
+    renderChannelPicker(elements.ownedChannelPicker, state.ownedChannels, selected, "No owned channels found.", elements.ownedChannelFilter?.value);
+    renderChannelPicker(elements.followedChannelPicker, state.followedChannels, selected, "No followed channels found.", elements.followedChannelFilter?.value);
     if (elements.accountChannelNote) {
         const notes = [];
         if (state.ownedTotal > state.ownedChannels.length) {
@@ -639,7 +1076,7 @@ function renderAccountCatalog(selected = new Set(state.settings.accountChannelSl
     }
 }
 
-function renderChannelPicker(container, channels, selected, emptyLabel) {
+function renderChannelPicker(container, channels, selected, emptyLabel, query = "") {
     if (!container) {
         return;
     }
@@ -651,14 +1088,20 @@ function renderChannelPicker(container, channels, selected, emptyLabel) {
         container.appendChild(empty);
         return;
     }
-    if (!channels.length) {
+    const normalizedQuery = String(query || "").trim().toLowerCase();
+    const visibleChannels = normalizedQuery
+        ? channels.filter(channel => `${channel.title} ${channel.slug}`.toLowerCase().includes(normalizedQuery))
+        : channels;
+    if (!visibleChannels.length) {
         const empty = document.createElement("p");
         empty.className = "channel-picker-empty";
-        empty.textContent = state.catalogLoaded ? emptyLabel : "Channels are not loaded yet.";
+        empty.textContent = state.catalogLoaded
+            ? (channels.length ? "No channels match this filter." : emptyLabel)
+            : "Channels are not loaded yet.";
         container.appendChild(empty);
         return;
     }
-    channels.forEach((channel) => {
+    visibleChannels.forEach((channel) => {
         const label = document.createElement("label");
         label.className = "channel-option";
         const input = document.createElement("input");
@@ -688,6 +1131,11 @@ function handleAccountChannelChange(event) {
             candidate.checked = input.checked;
         }
     });
+    if (input.checked) {
+        state.accountChannelSelection.add(input.value);
+    } else {
+        state.accountChannelSelection.delete(input.value);
+    }
     updateDirtyState();
 }
 
@@ -698,7 +1146,7 @@ function getSelectedAccountChannelSlugs() {
     if (!state.catalogLoaded) {
         return [...state.settings.accountChannelSlugs];
     }
-    return [...new Set(Array.from(document.querySelectorAll("input[name='accountChannelSlugs']:checked"), input => input.value))];
+    return [...state.accountChannelSelection];
 }
 
 function handleBarComponentChange(event) {
@@ -748,19 +1196,190 @@ function updateWorking(isWorking, message) {
 }
 
 function updateCacheInfo() {
-    if (!elements.cacheInfo) {
-        return;
-    }
-    const blockTotal = state.cache?.blockIds?.length || 0;
-    const timestamp = state.cacheMeta.lastUpdated;
+    const blockTotal = state.overview?.blockCount || 0;
+    const timestamp = state.cacheMeta.lastUpdated || state.overview?.fetchedAt || 0;
     if (state.cacheMeta.state === CACHE_STATE.working) {
-        elements.cacheInfo.textContent = "Cache refresh in progress...";
+        elements.cacheInfo.textContent = "Refreshing cache...";
+    } else if (state.cacheMeta.state === CACHE_STATE.approvalRequired) {
+        elements.cacheInfo.textContent = "Refresh waiting for storage approval";
     } else if (state.cacheMeta.state === CACHE_STATE.error) {
         elements.cacheInfo.textContent = sanitizeErrorLabel(state.cacheMeta.lastError);
     } else if (blockTotal) {
-        elements.cacheInfo.textContent = `${blockTotal} cached block${blockTotal === 1 ? "" : "s"} · updated ${formatRelativeTime(timestamp)}`;
+        const dueAt = timestamp + CACHE_STALE_AFTER_MS;
+        const dueText = Date.now() >= dueAt
+            ? "refresh due now"
+            : `refresh due in ${formatDuration(dueAt - Date.now())}`;
+        elements.cacheInfo.textContent = `Updated ${formatRelativeTime(timestamp)} · ${dueText}`;
     } else {
-        elements.cacheInfo.textContent = "No cached blocks yet.";
+        elements.cacheInfo.textContent = "No cache yet";
+    }
+    elements.currentPoolTotal.textContent = String(blockTotal);
+    elements.currentPoolSize.textContent = `~ ${formatBytes(state.overview?.estimatedBytes || 0)}`;
+    elements.currentPoolBudget.textContent = `${state.settings.cacheBudgetMb} MiB budget`;
+    elements.cacheApprovalNotice.hidden = state.cacheMeta.state !== CACHE_STATE.approvalRequired;
+    renderCurrentPool();
+}
+
+function renderCurrentPool() {
+    const sources = state.overview?.sources || {};
+    const channels = Array.isArray(sources.channels) ? sources.channels : [];
+    if (elements.currentPoolChannelCount) {
+        elements.currentPoolChannelCount.textContent = channels.length;
+    }
+    if (elements.currentPoolBlockCount) {
+        elements.currentPoolBlockCount.textContent = state.overview?.blockCount || 0;
+    }
+    renderPoolTypeOverview();
+    renderPoolList(elements.currentPoolChannels, channels, "No channels in the current pool.");
+    renderPoolList(elements.currentPoolBlocks, state.poolBlocks, "Open Blocks to inspect the cache.", true);
+    elements.poolShowMoreButton.hidden = !elements.poolBlocksDetails?.open ||
+        state.poolBlocks.length >= (state.overview?.blockCount || 0);
+}
+
+function getActivePoolTypes() {
+    const checked = Array.from(document.querySelectorAll("input[name='filters']:checked"), input => input.value);
+    return new Set(checked.length ? checked : BLOCK_TYPES);
+}
+
+function getPoolTypeCounts() {
+    return Object.fromEntries(POOL_TYPE_ORDER.map((type) => [type, state.overview?.typeCounts?.[type] || 0]));
+}
+
+function renderPoolTypeOverview() {
+    const counts = getPoolTypeCounts();
+    const activeTypes = getActivePoolTypes();
+    renderPoolTypeChart(elements.currentPoolChart, counts, activeTypes);
+    if (!elements.currentPoolTypeLegend) {
+        return;
+    }
+    elements.currentPoolTypeLegend.replaceChildren();
+    POOL_TYPE_ORDER.forEach((type) => {
+        const item = document.createElement("li");
+        item.className = activeTypes.has(type) ? "is-active" : "is-inactive";
+        const swatch = document.createElement("span");
+        swatch.className = "pool-type-swatch";
+        swatch.style.backgroundColor = POOL_TYPE_COLORS[type];
+        const label = document.createElement("span");
+        label.textContent = `${type} (${counts[type]})`;
+        item.append(swatch, label);
+        elements.currentPoolTypeLegend.appendChild(item);
+    });
+}
+
+function renderPoolTypeChart(canvas, counts, activeTypes) {
+    if (!canvas) {
+        return;
+    }
+    const context = canvas.getContext("2d");
+    if (!context) {
+        return;
+    }
+    const bounds = canvas.getBoundingClientRect();
+    const size = Math.max(160, Math.min(bounds.width || 240, 280));
+    const ratio = window.devicePixelRatio || 1;
+    canvas.width = Math.round(size * ratio);
+    canvas.height = Math.round(size * ratio);
+    context.setTransform(ratio, 0, 0, ratio, 0, 0);
+    context.clearRect(0, 0, size, size);
+    const total = POOL_TYPE_ORDER.reduce((sum, type) => sum + counts[type], 0);
+    const summary = POOL_TYPE_ORDER.map(type => `${type} ${counts[type]}`).join(", ");
+    canvas.setAttribute("aria-label", total ? `Current random pool: ${summary}` : "Current random pool is empty");
+    const center = size / 2;
+    const radius = Math.max(40, size / 2 - 12);
+    if (!total) {
+        context.beginPath();
+        context.arc(center, center, radius, 0, Math.PI * 2);
+        context.fillStyle = "#c5c5c5";
+        context.fill();
+        return;
+    }
+    let angle = -Math.PI / 2;
+    POOL_TYPE_ORDER.forEach((type) => {
+        if (!counts[type]) {
+            return;
+        }
+        const slice = counts[type] / total * Math.PI * 2;
+        context.beginPath();
+        context.moveTo(center, center);
+        context.arc(center, center, radius, angle, angle + slice);
+        context.closePath();
+        context.fillStyle = activeTypes.has(type) ? POOL_TYPE_COLORS[type] : "#c5c5c5";
+        context.fill();
+        angle += slice;
+    });
+}
+
+function renderPoolList(container, values, emptyLabel, showBlockDetails = false) {
+    if (!container) {
+        return;
+    }
+    container.replaceChildren();
+    if (!values.length) {
+        const empty = document.createElement("li");
+        empty.className = "pool-list-empty";
+        empty.textContent = emptyLabel;
+        container.appendChild(empty);
+        return;
+    }
+    values.forEach((value) => {
+        const item = document.createElement("li");
+        if (showBlockDetails) {
+            const type = value?.kind || value?.type || "Unknown";
+            item.textContent = value?.title ? `${value.id} · ${type} · ${value.title}` : `${value.id} · ${type}`;
+        } else {
+            item.textContent = value;
+        }
+        container.appendChild(item);
+    });
+}
+
+function formatBytes(bytes) {
+    const value = Math.max(0, Number(bytes) || 0);
+    if (value < 1024) {
+        return `${Math.round(value)} B`;
+    }
+    if (value < MEBIBYTE) {
+        return `${(value / 1024).toFixed(1)} KiB`;
+    }
+    return `${(value / MEBIBYTE).toFixed(1)} MiB`;
+}
+
+function formatDuration(milliseconds) {
+    const minutes = Math.max(1, Math.ceil(milliseconds / 60000));
+    if (minutes < 60) {
+        return `${minutes} min`;
+    }
+    const hours = Math.ceil(minutes / 60);
+    return `${hours} hr`;
+}
+
+async function handlePoolBlocksToggle() {
+    if (elements.poolBlocksDetails?.open && !state.poolBlocks.length) {
+        await loadMorePoolBlocks();
+    }
+}
+
+async function loadMorePoolBlocks(event) {
+    event?.preventDefault?.();
+    if (state.poolBlocksLoading || state.poolBlocks.length >= (state.overview?.blockCount || 0)) {
+        return;
+    }
+    state.poolBlocksLoading = true;
+    if (elements.poolShowMoreButton) {
+        elements.poolShowMoreButton.disabled = true;
+    }
+    try {
+        const page = await listBlocks({ offset: state.poolBlocksOffset, limit: 100 });
+        state.poolBlocks.push(...page);
+        state.poolBlocksOffset += page.length;
+        renderCurrentPool();
+    } catch (error) {
+        showStatus(`Cache inspection failed: ${sanitizeErrorLabel(error.message)}`);
+    } finally {
+        state.poolBlocksLoading = false;
+        if (elements.poolShowMoreButton) {
+            elements.poolShowMoreButton.disabled = false;
+        }
     }
 }
 
@@ -774,21 +1393,17 @@ function handleStorageChange(changes, area) {
     if (area !== "local") {
         return;
     }
-    if (changes[STORAGE_KEYS.cache]) {
-        runtimeCacheLifecycle.read().then(({ cache, meta }) => {
-            state.cache = cache;
-            state.cacheMeta = { ...state.cacheMeta, ...meta, lastUpdated: meta.lastUpdated || cache.fetchedAt || state.cacheMeta.lastUpdated };
+    if (changes[STORAGE_KEYS.cacheState]) {
+        const nextState = changes[STORAGE_KEYS.cacheState].newValue;
+        const revisionChanged = nextState?.revision !== state.cacheMeta.revision;
+        state.cacheMeta = nextState
+            ? { ...state.cacheMeta, ...nextState }
+            : { state: CACHE_STATE.idle, revision: 0, lastUpdated: 0, lastAttemptedAt: 0, lastError: null, pendingEstimate: null };
+        if (revisionChanged || !nextState) {
+            refreshOverview().catch((error) => showStatus(`Cache read failed: ${sanitizeErrorLabel(error.message)}`));
+        } else {
             updateCacheInfo();
-        });
-    } else if (changes[STORAGE_KEYS.cacheMeta]?.newValue) {
-        state.cacheMeta = { ...state.cacheMeta, ...changes[STORAGE_KEYS.cacheMeta].newValue };
-        updateCacheInfo();
-    } else if (changes[STORAGE_KEYS.cacheMeta]) {
-        runtimeCacheLifecycle.read().then(({ cache, meta }) => {
-            state.cache = cache;
-            state.cacheMeta = { ...state.cacheMeta, ...meta };
-            updateCacheInfo();
-        });
+        }
     }
     if (changes[STORAGE_KEYS.settings] && !state.working && !state.sourcesDirty && !state.displayDirty) {
         getSettings().then((settings) => {
@@ -805,6 +1420,7 @@ function handleStorageChange(changes, area) {
                 state.ownedChannels = [];
                 state.followedChannels = [];
                 state.catalogLoaded = false;
+                state.accountChannelSelection = new Set();
                 if (elements.includeFeed) {
                     elements.includeFeed.checked = false;
                 }
@@ -833,9 +1449,14 @@ function updateTileSizeOutput() {
 
 function updateDirtyState() {
     const changes = classifySettingsChanges({ ...state.settings, ...gatherFormSettings() }, state.settings);
-    state.sourcesDirty = changes.sourcesChanged;
+    state.sourcesDirty = changes.sourcesChanged || changes.selectionChanged;
     state.displayDirty = changes.displayChanged;
     const anyDirty = changes.changed;
+    if (elements.saveRefreshButton) {
+        elements.saveRefreshButton.textContent = changes.selectionChanged && !changes.sourcesChanged && state.overview?.blockCount
+            ? "Save filters"
+            : "Save & Refresh";
+    }
     elements.sourceSaveButtons.forEach((button) => button.classList.toggle("is-dirty", state.sourcesDirty));
     elements.displaySaveButton?.classList.toggle("is-dirty", state.displayDirty);
     elements.saveAllButton?.classList.toggle("is-dirty", anyDirty);
@@ -872,12 +1493,16 @@ async function handleSaveAll(event) {
     updateWorking(true, "Saving all settings...");
     try {
         state.settings = await saveSettings(nextSettings);
+        syncManualSourceTags(state.settings);
         updateTheme(state.settings.theme);
         updateDirtyState();
-        if (changes.sourcesChanged) {
+        if (changes.sourcesChanged || !state.overview?.blockCount) {
             showStatus("Settings saved. Refreshing cache...");
             const summary = await runtimeCacheLifecycle.refresh();
+            await refreshOverview();
             showStatus(`Saved. Cache refreshed with ${summary?.blockCount || 0} block${summary?.blockCount === 1 ? "" : "s"}.`);
+        } else if (changes.selectionChanged) {
+            showStatus("All settings saved. Content filters now use the existing cache.");
         } else {
             showStatus("All settings saved.");
         }

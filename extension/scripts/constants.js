@@ -1,10 +1,10 @@
 export const STORAGE_KEYS = {
     settings: "settings",
-    cache: "blockCache",
-    cacheMeta: "blockCacheMeta",
-    bootstrap: "bootstrapState",
+    cacheState: "cacheState",
     arenaAuth: "arenaAuth"
 };
+
+export const LEGACY_CACHE_KEYS = ["blockCache", "blockCacheMeta", "bootstrapState"];
 
 export const BAR_COMPONENTS = ["none", "bookmarks", "cache", "settings", "date", "time", "dateTime"];
 
@@ -55,13 +55,18 @@ export const DEFAULT_SETTINGS = {
     tileSize: "auto",
     includeFeed: false,
     accountChannelSlugs: [],
+    cacheBudgetMb: 25,
     barLayout: DEFAULT_BAR_LAYOUT,
     dateFormat: "system",
     timeFormat: "system",
     blockMetaFields: ["title", "description", "createdAt", "blockId", "type"]
 };
 
-export const CACHE_VERSION = 3;
+export const CACHE_DB_VERSION = 1;
+export const CACHE_STALE_AFTER_MS = 60 * 60 * 1000;
+export const DEFAULT_CACHE_BUDGET_MB = 25;
+export const MIN_CACHE_BUDGET_MB = 5;
+export const MEBIBYTE = 1024 * 1024;
 
 export const ARENA_API_ROOT = "https://api.are.na/v3";
 
@@ -70,7 +75,8 @@ export const BLOCK_TYPES = ["Image", "Text", "Link", "Attachment", "Embed", "Cha
 export const CACHE_STATE = {
     idle: "idle",
     working: "working",
-    error: "error"
+    error: "error",
+    approvalRequired: "approval-required"
 };
 
 export const MESSAGES = {

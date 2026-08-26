@@ -27,7 +27,7 @@ PowerShell 7 and Node.js are required. Generate both browser builds and root-cor
 pwsh -File scripts/package-extension.ps1
 ```
 
-The command safely recreates only `dist/chrome/`, `dist/firefox/`, and the versioned archives. For version `0.2.0`, it produces `dist/abnt-chrome-v0.2.0.zip` and `dist/abnt-firefox-v0.2.0.zip`. Everything under `dist/` is generated and ignored by Git.
+The command safely recreates only `dist/chrome/`, `dist/firefox/`, and the versioned archives. For version `0.2.2`, it produces `dist/abnt-chrome-v0.2.2.zip` and `dist/abnt-firefox-v0.2.2.zip`. Everything under `dist/` is generated and ignored by Git.
 
 ## Using the New Tab
 - Open a new tab to see a fresh block; the layout adapts automatically to the viewport and your display settings.
@@ -35,7 +35,7 @@ The command safely recreates only `dist/chrome/`, `dist/firefox/`, and the versi
 - The footer shows the current cache status message and links to the settings page. On the first launch the extension saves the default settings and immediately refreshes the cache so the grid is never blank.
 
 ## Settings Page
-- **Content Sources:** Configure channel slugs, specific block IDs, and the block types (filters) to include. Click **Save & Refresh** to store the changes and fetch a fresh cache in one step.
+- **Content Sources:** Configure channel slugs, specific block IDs, and the block types (filters) to show. Blocks are cached in IndexedDB, and cache size, refresh timing, inspection, and storage budget controls are available in **Current random pool**.
 - **Display:** Adjust block amount and size, theme, bar components, and supporting block information. Click **Save display settings** to apply without triggering a cache refresh.
 - **Global actions:** Use **Reset to defaults** to load the out-of-box configuration into the form (Image/Text filters, default channels, one block, auto sizing).
 

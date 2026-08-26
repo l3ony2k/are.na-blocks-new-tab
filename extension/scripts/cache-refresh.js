@@ -1,35 +1,91 @@
 import { buildCache } from "./arena.js";
 import { hasArenaAuthenticationPermission } from "./arena-permission.js";
-import { CACHE_VERSION, MESSAGES, STORAGE_KEYS } from "./constants.js";
-import { runtime, storage } from "./extension-api.js";
-import { getArenaAuth, getCache, getSettings, saveCache, saveCacheMeta } from "./storage.js";
-import { createCacheLifecycle } from "./cache-lifecycle.js";
+import {
+    CACHE_STALE_AFTER_MS,
+    CACHE_STATE,
+    MEBIBYTE,
+    MESSAGES
+} from "./constants.js";
+import { readOverview, replace } from "./cache-store.js";
+import { runtime } from "./extension-api.js";
+import { getArenaAuth, getSettings, updateCacheState } from "./storage.js";
 
-const CACHE_STALE_AFTER_MS = 60 * 60 * 1000;
 const RUNTIME_ROUTE_UNAVAILABLE = /receiving end|message port closed|did not return a result/i;
+const ERROR_CODES = new Set([
+    "CACHE_BUDGET_EXCEEDED",
+    "CACHE_QUOTA_EXCEEDED",
+    "CACHE_REFRESH_FAILED"
+]);
 
-const refreshLocal = async ({ testOnly = false, settingsOverride = null } = {}) => {
+export class CacheRefreshError extends Error {
+    constructor(code, message, details = null) {
+        super(message);
+        this.name = "CacheRefreshError";
+        this.code = ERROR_CODES.has(code) ? code : "CACHE_REFRESH_FAILED";
+        this.details = details;
+    }
+}
+
+const normalizeError = (error) => error instanceof CacheRefreshError
+    ? error
+    : new CacheRefreshError(
+        ERROR_CODES.has(error?.code) ? error.code : "CACHE_REFRESH_FAILED",
+        error?.message || "Cache refresh failed.",
+        error?.details || null
+    );
+
+export const serializeCacheError = (error) => {
+    const normalized = normalizeError(error);
+    return {
+        code: normalized.code,
+        message: normalized.message,
+        details: normalized.details
+    };
+};
+
+const fetchCandidate = async (settingsOverride = null) => {
     const settings = settingsOverride || (await getSettings());
     const auth = await getArenaAuth();
     const authenticationAllowed = !auth.token || await hasArenaAuthenticationPermission();
-    const cache = await buildCache({
+    const candidate = await buildCache({
         channelSlugs: settings.channelSlugs,
         accountChannelSlugs: authenticationAllowed ? settings.accountChannelSlugs : [],
         blockIds: settings.blockIds,
-        filters: settings.filters,
         includeFeed: authenticationAllowed && settings.includeFeed,
         token: authenticationAllowed ? auth.token : ""
     });
+    return { candidate, settings };
+};
 
-    if (!testOnly) {
-        await saveCache(cache);
+const refreshLocal = async ({ settingsOverride = null } = {}) => {
+    const attemptedAt = Date.now();
+    await updateCacheState({
+        state: CACHE_STATE.working,
+        lastAttemptedAt: attemptedAt,
+        lastError: null,
+        pendingEstimate: null
+    });
+
+    try {
+        const { candidate, settings } = await fetchCandidate(settingsOverride);
+        return await replace(candidate, { budgetBytes: settings.cacheBudgetMb * MEBIBYTE });
+    } catch (error) {
+        const normalized = normalizeError(error);
+        const requiresApproval = normalized.code === "CACHE_BUDGET_EXCEEDED" ||
+            normalized.code === "CACHE_QUOTA_EXCEEDED";
+        await updateCacheState({
+            state: requiresApproval ? CACHE_STATE.approvalRequired : CACHE_STATE.error,
+            lastAttemptedAt: attemptedAt,
+            lastError: normalized.message,
+            pendingEstimate: requiresApproval
+                ? {
+                    ...(normalized.details || {}),
+                    code: normalized.code
+                }
+                : null
+        });
+        throw normalized;
     }
-
-    return {
-        blockCount: cache.blockIds.length,
-        fetchedAt: cache.fetchedAt,
-        cacheVersion: CACHE_VERSION
-    };
 };
 
 const refreshThroughRuntime = async (options) => {
@@ -43,43 +99,57 @@ const refreshThroughRuntime = async (options) => {
         if (RUNTIME_ROUTE_UNAVAILABLE.test(error?.message || "")) {
             return null;
         }
-        throw error;
+        throw normalizeError(error);
     }
 
     if (response?.ok) {
         return response.summary || null;
     }
-    if (!response || RUNTIME_ROUTE_UNAVAILABLE.test(response.error || "")) {
+    if (!response || (typeof response.error === "string" && RUNTIME_ROUTE_UNAVAILABLE.test(response.error))) {
         return null;
     }
-    throw new Error(response.error || "Cache refresh did not return a result.");
+    const error = response.error || {};
+    throw new CacheRefreshError(error.code, error.message || "Cache refresh did not return a result.", error.details);
 };
 
-const bootstrapStore = {
-    read: async () => {
-        const stored = await storage.get(STORAGE_KEYS.bootstrap);
-        return stored?.[STORAGE_KEYS.bootstrap] || null;
-    },
-    write: (marker) => storage.set({ [STORAGE_KEYS.bootstrap]: marker }),
-    clear: () => storage.remove(STORAGE_KEYS.bootstrap)
+const createLifecycle = ({ remote = false } = {}) => {
+    let refreshPromise = null;
+
+    const read = () => readOverview();
+
+    const refresh = (options = {}) => {
+        if (refreshPromise) {
+            return refreshPromise;
+        }
+        refreshPromise = (async () => {
+            if (remote) {
+                const summary = await refreshThroughRuntime(options);
+                if (summary) {
+                    return summary;
+                }
+            }
+            return refreshLocal(options);
+        })().finally(() => {
+            refreshPromise = null;
+        });
+        return refreshPromise;
+    };
+
+    const ensureReady = async () => {
+        let overview = await read();
+        if (overview.status.state === CACHE_STATE.approvalRequired) {
+            return overview;
+        }
+        const stale = overview.fetchedAt > 0 && Date.now() - overview.fetchedAt >= CACHE_STALE_AFTER_MS;
+        if (!overview.fetchedAt || stale || overview.status.state === CACHE_STATE.working) {
+            await refresh({ reason: overview.fetchedAt ? "stale" : "startup" });
+            overview = await read();
+        }
+        return overview;
+    };
+
+    return Object.freeze({ read, refresh, ensureReady });
 };
 
-const lifecycleDependencies = {
-    cacheVersion: CACHE_VERSION,
-    readCache: getCache,
-    writeCacheMeta: saveCacheMeta,
-    refreshLocal
-};
-
-export const cacheLifecycle = createCacheLifecycle({
-    ...lifecycleDependencies,
-    reconcileReadyMeta: true,
-    emptyRefreshReason: "startup"
-});
-
-export const runtimeCacheLifecycle = createCacheLifecycle({
-    ...lifecycleDependencies,
-    refreshRemote: refreshThroughRuntime,
-    bootstrapStore,
-    staleAfterMs: CACHE_STALE_AFTER_MS
-});
+export const cacheLifecycle = createLifecycle();
+export const runtimeCacheLifecycle = createLifecycle({ remote: true });
