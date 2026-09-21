@@ -4,6 +4,21 @@ import { sanitizeHtml, toPlainText } from "./sanitize.js";
 
 const PER_PAGE = 100;
 const MAX_PAGES = 10;
+const CHANNEL_CONCURRENCY = 3;
+
+const mapWithConcurrency = async (items, limit, task) => {
+    const results = new Array(items.length);
+    let nextIndex = 0;
+    const worker = async () => {
+        while (nextIndex < items.length) {
+            const index = nextIndex;
+            nextIndex += 1;
+            results[index] = await task(items[index]);
+        }
+    };
+    await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+    return results;
+};
 
 const safeUrl = (url) => {
     if (!url) return null;
@@ -17,8 +32,8 @@ const safeUrl = (url) => {
 const getRenderedHtml = (value) => sanitizeHtml(value?.html || "");
 const getRenderedPlainText = (value) => value?.plain || toPlainText(value?.html || "") || value?.markdown || "";
 
-const deriveTitle = (item) =>
-    item.title || item.source?.title || getRenderedPlainText(item.content) || getRenderedPlainText(item.description) || `${item.type || "Block"} ${item.id}`;
+const deriveTitle = (item, contentText, descriptionText) =>
+    item.title || item.source?.title || contentText || descriptionText || `${item.type || "Block"} ${item.id}`;
 
 const buildArenaUrl = (item) => {
     if (!item) return null;
@@ -202,7 +217,7 @@ const normalizeArenaItem = (item, context = {}) => {
         kind,
         type: kind,
         slug: item.slug || null,
-        title: deriveTitle(item),
+        title: deriveTitle(item, contentText, descriptionText),
         arenaUrl: buildArenaUrl(item),
         descriptionHtml,
         descriptionText,
@@ -231,7 +246,7 @@ const normalizeArenaItem = (item, context = {}) => {
     };
 };
 
-export const fetchChannelBlocks = async (slug, signal, onProgress, token) => {
+const fetchChannelBlocks = async (slug, signal, onProgress, token) => {
     const [channel, firstPage] = await Promise.all([
         fetchArenaChannel(slug, { signal, token }),
         fetchArenaChannelContentsPage(slug, { page: 1, per: PER_PAGE, sort: "position_asc", signal, token })
@@ -277,24 +292,23 @@ export const fetchChannelBlocks = async (slug, signal, onProgress, token) => {
     return normalized;
 };
 
-export const fetchBlocksById = async (ids, signal, token) => {
+const fetchBlocksById = async (ids, signal, token) => {
     const responses = await Promise.all(ids.map((id) => fetchArenaBlock(id, { signal, token })));
     return responses.map((item) => normalizeArenaItem(item));
 };
 
-export const fetchFeedBlocks = async (token, signal) => {
+const fetchFeedBlocks = async (token, signal) => {
     if (!token) {
         return [];
     }
     const payload = await fetchArenaFeedPage({ limit: 100, token, signal });
     const activities = Array.isArray(payload?.data) ? payload.data : [];
-    const items = [];
+    const itemsById = new Map();
 
-    activities.forEach((activity) => {
-        const candidates = [activity?.item, activity?.target, activity?.parent];
-        candidates.forEach((item) => {
-            if (!item || !BLOCK_TYPES.includes(item.type)) {
-                return;
+    for (const activity of activities) {
+        for (const item of [activity?.item, activity?.target, activity?.parent]) {
+            if (!item || !BLOCK_TYPES.includes(item.type) || itemsById.has(`${item.id}`)) {
+                continue;
             }
             const sourceChannel = item.type !== "Channel" && activity?.target?.type === "Channel"
                 ? {
@@ -302,11 +316,11 @@ export const fetchFeedBlocks = async (token, signal) => {
                       slug: activity.target.slug || null
                   }
                 : null;
-            items.push(normalizeArenaItem(item, { sourceChannel }));
-        });
-    });
+            itemsById.set(`${item.id}`, normalizeArenaItem(item, { sourceChannel }));
+        }
+    }
 
-    return items.filter((item, index, list) => list.findIndex(candidate => candidate.id === item.id) === index);
+    return [...itemsById.values()];
 };
 
 export const buildCache = async ({
@@ -329,9 +343,12 @@ export const buildCache = async ({
         }
     };
 
-    for (const slug of allChannelSlugs) {
-        addBlocks(await fetchChannelBlocks(slug, signal, onProgress, token));
-    }
+    const channelResults = await mapWithConcurrency(
+        allChannelSlugs,
+        CHANNEL_CONCURRENCY,
+        (slug) => fetchChannelBlocks(slug, signal, onProgress, token)
+    );
+    channelResults.forEach(addBlocks);
 
     if (blockIds.length) {
         addBlocks(await fetchBlocksById(blockIds, signal, token));
@@ -341,10 +358,9 @@ export const buildCache = async ({
         addBlocks(await fetchFeedBlocks(token, signal));
     }
 
-    const blockIdsList = Array.from(map.keys());
     return {
-        blocksById: Object.fromEntries(blockIdsList.map(id => [id, map.get(id)])),
-        blockIds: blockIdsList,
+        blocksById: Object.fromEntries(map),
+        blockIds: [...map.keys()],
         fetchedAt: Date.now(),
         sources: {
             channels: allChannelSlugs,

@@ -13,6 +13,13 @@ export const normalizeBlockMetaFields = (value) => {
     return [...new Set(value.filter(field => BLOCK_META_FIELDS.includes(field)))];
 };
 
+export const hostnameFromUrl = (url) => {
+    try {
+        return new URL(url).hostname.replace(/^www\./i, "");
+    } catch {
+        return url;
+    }
+};
 
 export const getBlockMetaItems = (block, enabledFields) => {
     const enabled = new Set(normalizeBlockMetaFields(enabledFields));
@@ -63,14 +70,7 @@ const getSourceLabel = (block) => {
     if (block?.source?.title) {
         return block.source.title;
     }
-    if (!block?.linkUrl) {
-        return "";
-    }
-    try {
-        return new URL(block.linkUrl).hostname.replace(/^www\./i, "");
-    } catch {
-        return block.linkUrl;
-    }
+    return block?.linkUrl ? hostnameFromUrl(block.linkUrl) : "";
 };
 
 const getItemCount = (block) => {

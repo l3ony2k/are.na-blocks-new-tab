@@ -32,7 +32,7 @@ const buildHeaders = async (token) => {
     return headers;
 };
 
-export const fetchArenaJson = async (path, { signal, token } = {}) => {
+const fetchArenaJson = async (path, { signal, token } = {}) => {
     let lastError;
 
     for (let attempt = 0; attempt <= MAX_RETRIES; attempt += 1) {

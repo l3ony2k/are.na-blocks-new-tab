@@ -1,6 +1,6 @@
 import { isFirefox, permissions } from "./extension-api.js";
 
-export const ARENA_AUTHENTICATION_PERMISSION = Object.freeze({
+const ARENA_AUTHENTICATION_PERMISSION = Object.freeze({
     data_collection: Object.freeze(["authenticationInfo"])
 });
 
@@ -19,13 +19,6 @@ export const requestArenaAuthenticationPermission = async () => {
         return true;
     }
     return Boolean(await permissions?.request(ARENA_AUTHENTICATION_PERMISSION));
-};
-
-export const removeArenaAuthenticationPermission = async () => {
-    if (!isFirefox) {
-        return false;
-    }
-    return Boolean(await permissions?.remove(ARENA_AUTHENTICATION_PERMISSION));
 };
 
 export const assertArenaAuthenticationPermission = async () => {

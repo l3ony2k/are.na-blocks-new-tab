@@ -1,4 +1,4 @@
-import { CACHE_STATE, LEGACY_CACHE_KEYS, STORAGE_KEYS } from "./constants.js";
+import { CACHE_STATE, STORAGE_KEYS } from "./constants.js";
 import { storage } from "./extension-api.js";
 import { canonicalizeSettings } from "./settings-model.js";
 
@@ -37,14 +37,12 @@ export const getCacheState = async () => {
 
 export const updateCacheState = async (changes) => {
     const current = await getCacheState();
-    const next = { ...current, ...changes };
+    const next = { ...current, ...(typeof changes === "function" ? changes(current) : changes) };
     await storage.set({ [STORAGE_KEYS.cacheState]: next });
     return next;
 };
 
 export const removeCacheState = () => storage.remove(STORAGE_KEYS.cacheState);
-
-export const removeLegacyCache = () => storage.remove(LEGACY_CACHE_KEYS);
 
 export const getArenaAuth = async () => {
     const raw = await storage.get(STORAGE_KEYS.arenaAuth);
@@ -67,7 +65,7 @@ export const saveArenaAuth = async ({ token, user }) => {
     return payload;
 };
 
-export const clearArenaAuth = () => storage.remove(STORAGE_KEYS.arenaAuth);
+const clearArenaAuth = () => storage.remove(STORAGE_KEYS.arenaAuth);
 
 export const clearArenaAccountState = async () => {
     await clearArenaAuth();

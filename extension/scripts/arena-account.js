@@ -17,10 +17,13 @@ const normalizeChannel = (channel) => ({
 });
 
 const readChannels = (payload) => {
-    const channels = Array.isArray(payload?.data)
-        ? payload.data.filter(item => item?.type === "Channel" && item.slug).map(normalizeChannel)
-        : [];
-    return channels.filter((channel, index, list) => list.findIndex(item => item.slug === channel.slug) === index);
+    const bySlug = new Map();
+    for (const item of Array.isArray(payload?.data) ? payload.data : []) {
+        if (item?.type === "Channel" && item.slug && !bySlug.has(item.slug)) {
+            bySlug.set(item.slug, normalizeChannel(item));
+        }
+    }
+    return [...bySlug.values()];
 };
 
 export const connectArenaAccount = async (token, signal) => {

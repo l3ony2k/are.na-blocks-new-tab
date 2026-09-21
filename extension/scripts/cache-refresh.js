@@ -44,8 +44,10 @@ export const serializeCacheError = (error) => {
 };
 
 const fetchCandidate = async (settingsOverride = null) => {
-    const settings = settingsOverride || (await getSettings());
-    const auth = await getArenaAuth();
+    const [settings, auth] = await Promise.all([
+        settingsOverride || getSettings(),
+        getArenaAuth()
+    ]);
     const authenticationAllowed = !auth.token || await hasArenaAuthenticationPermission();
     const candidate = await buildCache({
         channelSlugs: settings.channelSlugs,

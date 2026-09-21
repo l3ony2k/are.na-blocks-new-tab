@@ -64,7 +64,6 @@ export const DEFAULT_SETTINGS = {
 
 export const CACHE_DB_VERSION = 1;
 export const CACHE_STALE_AFTER_MS = 60 * 60 * 1000;
-export const DEFAULT_CACHE_BUDGET_MB = 25;
 export const MIN_CACHE_BUDGET_MB = 5;
 export const MEBIBYTE = 1024 * 1024;
 

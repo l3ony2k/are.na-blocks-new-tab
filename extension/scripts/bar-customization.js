@@ -219,8 +219,6 @@ export function createBarRenderer({
     }
 
     function configureRegion(region, componentName) {
-        region.style.removeProperty("flex-basis");
-        region.style.removeProperty("max-width");
         region.hidden = !componentName || componentName === "none";
         region.dataset.component = componentName || "none";
         const component = components[componentName];

@@ -28,6 +28,13 @@ export class CacheStoreError extends Error {
 
 const emptyTypeCounts = () => Object.fromEntries(BLOCK_TYPES.map((type) => [type, 0]));
 const emptyBlockIdsByType = () => Object.fromEntries(BLOCK_TYPES.map((type) => [type, []]));
+const emptySources = () => ({
+    channels: [],
+    manualChannels: [],
+    accountChannels: [],
+    blockIds: [],
+    feed: false
+});
 
 const emptyOverview = (status = DEFAULT_CACHE_STATE) => ({
     schemaVersion: CACHE_DB_VERSION,
@@ -36,13 +43,7 @@ const emptyOverview = (status = DEFAULT_CACHE_STATE) => ({
     estimatedBytes: 0,
     typeCounts: emptyTypeCounts(),
     blockIdsByType: emptyBlockIdsByType(),
-    sources: {
-        channels: [],
-        manualChannels: [],
-        accountChannels: [],
-        blockIds: [],
-        feed: false
-    },
+    sources: emptySources(),
     status: { ...DEFAULT_CACHE_STATE, ...(status || {}) }
 });
 
@@ -101,7 +102,6 @@ const openDatabase = () => new Promise((resolve, reject) => {
         resolve(database);
     };
     request.onerror = () => reject(toStoreError(request.error));
-    request.onblocked = () => {};
 });
 
 const ensureLegacyCleanup = () => {
@@ -114,8 +114,9 @@ const ensureLegacyCleanup = () => {
     return cleanupPromise;
 };
 
-export const initialize = async () => {
-    await ensureLegacyCleanup();
+export const initialize = () => {
+    // Legacy key removal is idempotent and must not delay opening the database.
+    ensureLegacyCleanup().catch(() => {});
     if (!databasePromise) {
         databasePromise = openDatabase().catch((error) => {
             databasePromise = null;
@@ -154,8 +155,10 @@ export const readOverview = async () => {
     let storedBlockCount;
     try {
         const transaction = database.transaction([BLOCKS_STORE, METADATA_STORE], "readonly");
-        metadata = await requestAsPromise(transaction.objectStore(METADATA_STORE).get(CURRENT_METADATA_KEY));
-        storedBlockCount = await requestAsPromise(transaction.objectStore(BLOCKS_STORE).count());
+        [metadata, storedBlockCount] = await Promise.all([
+            requestAsPromise(transaction.objectStore(METADATA_STORE).get(CURRENT_METADATA_KEY)),
+            requestAsPromise(transaction.objectStore(BLOCKS_STORE).count())
+        ]);
         await transactionAsPromise(transaction);
     } catch (error) {
         throw toStoreError(error);
@@ -207,7 +210,7 @@ const prepareCandidate = (candidate) => {
         blockIdsByType,
         sources: candidate?.sources && typeof candidate.sources === "object"
             ? candidate.sources
-            : emptyOverview().sources
+            : emptySources()
     };
 
     const recordBytes = records.reduce((total, record) => total + serializeBytes(record), 0);
@@ -303,15 +306,14 @@ export const replace = async (candidate, { budgetBytes } = {}) => {
         throw toStoreError(error);
     }
 
-    const currentState = await getCacheState();
-    await updateCacheState({
+    await updateCacheState((current) => ({
         state: CACHE_STATE.idle,
-        revision: currentState.revision + 1,
+        revision: current.revision + 1,
         lastUpdated: metadata.fetchedAt,
         lastAttemptedAt: metadata.fetchedAt,
         lastError: null,
         pendingEstimate: null
-    });
+    }));
 
     const { key, ...overview } = metadata;
     return overview;
@@ -385,7 +387,6 @@ const deleteDatabase = () => new Promise((resolve, reject) => {
     const request = indexedDB.deleteDatabase(DATABASE_NAME);
     request.onsuccess = () => resolve();
     request.onerror = () => reject(request.error || new Error("Could not delete cache database"));
-    request.onblocked = () => {};
 });
 
 export const clear = async () => {

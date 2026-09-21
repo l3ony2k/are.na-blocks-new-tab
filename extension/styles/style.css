@@ -1,5 +1,6 @@
 /* --- Shared Theme Variables ------------------------------------------------ */
-:root {
+:root,
+html.theme-light {
     --bg-color: #f0f0f0;
     --dot-color: #cacaca;
     --text-color: #333333;
@@ -35,23 +36,6 @@
     }
 }
 
-html.theme-light {
-    --bg-color: #f0f0f0;
-    --dot-color: #cacaca;
-    --text-color: #333333;
-    --block-bg: #ffffff;
-    --block-border: #333333;
-    --header-bg: #f0f0f0;
-    --header-border: #333333;
-    --internal-border: #c4c4c4;
-    --internal-border-hover: #8f8f8f;
-    --button-bg: #dddddd;
-    --button-hover: #cccccc;
-    --link-color: #0077cc;
-    --meta-color: #555555;
-    --shadow-color: rgba(0, 0, 0, 0.2);
-}
-
 html.theme-dark {
     --bg-color: #111111;
     --dot-color: #333333;
@@ -77,6 +61,12 @@ html.theme-dark {
 html,
 body {
     height: 100%;
+}
+
+html:has(body[data-page="new-tab"]),
+body[data-page="new-tab"] {
+    overflow: hidden;
+    overscroll-behavior: none;
 }
 
 body {
@@ -231,17 +221,6 @@ html[data-page-state="booting"] body[data-page="new-tab"] #bookmark-menu-layer {
     width: 14px;
     height: 14px;
     object-fit: contain;
-}
-
-#bookmark-strip.scrolling {
-    overflow-x: auto;
-    overflow-y: hidden;
-    padding-bottom: 4px;
-    scrollbar-width: none;
-}
-
-#bookmark-strip.scrolling::-webkit-scrollbar {
-    display: none;
 }
 
 #bookmark-menu-layer {
@@ -503,7 +482,6 @@ body[data-page="settings"] #header-bar {
 body[data-page="new-tab"] #blocks-container {
     --tile-size: 260px;
     --tile-gap: 18px;
-    --info-height: 0px;
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -511,11 +489,6 @@ body[data-page="new-tab"] #blocks-container {
     gap: var(--tile-gap);
     padding: 10px 0;
 }
-
-body[data-page="settings"] #blocks-container {
-    width: 100%;
-}
-
 
 #blocks-container.is-empty {
     display: flex;
@@ -541,7 +514,7 @@ body[data-page="settings"] #blocks-container {
     flex-direction: column;
     gap: 12px;
     width: var(--tile-size);
-    min-height: calc(var(--tile-size) + var(--info-height));
+    min-height: var(--tile-size);
     padding: 12px;
     box-shadow: 8px 8px 0 var(--shadow-color);
 }
@@ -559,14 +532,12 @@ body[data-page="settings"] #blocks-container {
     height: var(--tile-size);
     overflow: hidden;
     background-color: var(--bg-color);
-    /*border: 1px solid var(--internal-border);*/
 }
 
 .block-main img {
     max-width: 100%;
     max-height: 100%;
     object-fit: contain;
-    /* border: 1px solid var(--block-border); */
     background-color: var(--block-bg);
 }
 
@@ -581,7 +552,6 @@ body[data-page="settings"] #blocks-container {
     font-size: 1.2rem;
     line-height: 1.4;
     text-align: left;
-    /* border: 1px solid var(--block-border); */
     background-color: var(--block-bg);
     overflow: auto;
 }
@@ -879,10 +849,7 @@ form.settings-form a {
 .tag-editor-input input {
     flex: 1 1 180px;
     min-width: 120px;
-    padding: 4px 2px;
-    border: none;
     outline: none;
-    background: transparent;
     color: var(--text-color);
 }
 
@@ -1165,16 +1132,6 @@ form.settings-form a {
     padding-top: 12px;
 }
 
-.bar-editor h3 {
-    margin: 0 0 10px;
-    font-size: 0.92rem;
-}
-
-.bar-slot-grid label,
-.bar-format-grid label {
-    font-size: 0.85rem;
-}
-
 .bar-slot-grid,
 .bar-format-grid {
     display: grid;
@@ -1188,6 +1145,7 @@ form.settings-form a {
     display: flex;
     flex-direction: column;
     gap: 5px;
+    font-size: 0.85rem;
 }
 
 .bar-format-grid[hidden],
@@ -1221,12 +1179,6 @@ form.settings-form a {
 
 .settings-about legend {
     font-size: 1.1rem;
-    font-weight: 600;
-}
-
-.settings-about h3 {
-    margin: 0;
-    font-size: 1.05rem;
     font-weight: 600;
 }
 
@@ -1324,7 +1276,6 @@ label.inline {
     gap: 10px;
 }
 
-textarea,
 input[type="text"],
 input[type="search"],
 input[type="number"],
@@ -1336,11 +1287,6 @@ select {
     border: 1px solid var(--internal-border);
     background-color: var(--block-bg);
     color: var(--text-color);
-    resize: vertical;
-}
-
-textarea {
-    min-height: 80px;
 }
 
 .tag-editor-input input[type="text"],
@@ -1399,10 +1345,6 @@ textarea {
 
 .settings-actions--compact .notice {
     flex: 1 1 200px;
-}
-
-.settings-actions--cache .clear-cache-button {
-    margin-left: auto;
 }
 
 .settings-dialog {
@@ -1705,11 +1647,6 @@ textarea {
         width: 100%;
     }
 
-    #blocks-container {
-        grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-        gap: 12px;
-    }
-
     .block-card {
         padding: 10px;
     }
@@ -1722,9 +1659,5 @@ textarea {
     .settings-actions {
         flex-direction: column;
         align-items: flex-start;
-    }
-
-    .settings-actions--cache .clear-cache-button {
-        margin-left: 0;
     }
 }
