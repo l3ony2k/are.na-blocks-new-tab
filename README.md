@@ -19,6 +19,10 @@ The shared source is in `extension/`. Its manifest is the canonical Chrome manif
 - **Syntax check:** Run `node --check extension/scripts/<file>.js` for an individual module. The packaging script checks every JavaScript module automatically.
 - **Firefox development:** After packaging, Mozilla's optional tooling can run the generated build with `web-ext run --source-dir dist/firefox`.
 
+## Website
+
+`website/` is the static page at abnt.lok.computer, served by Cloudflare Workers (`wrangler.jsonc`). It has no build step. The colour variables, fonts and `scroll.js` are the same as the extension's; change both together.
+
 ## Packaging
 
 PowerShell 7 and Node.js are required. Generate both browser builds and root-correct unsigned ZIPs with:
@@ -27,7 +31,7 @@ PowerShell 7 and Node.js are required. Generate both browser builds and root-cor
 pwsh -File scripts/package-extension.ps1
 ```
 
-The command safely recreates only `dist/chrome/`, `dist/firefox/`, and the versioned archives. For version `0.2.3`, it produces `dist/abnt-chrome-v0.2.3.zip` and `dist/abnt-firefox-v0.2.3.zip`. Everything under `dist/` is generated and ignored by Git.
+The command safely recreates only `dist/chrome/`, `dist/firefox/`, and the versioned archives. For version `0.3.0`, it produces `dist/abnt-chrome-v0.3.0.zip` and `dist/abnt-firefox-v0.3.0.zip`. Everything under `dist/` is generated and ignored by Git.
 
 ## Using the New Tab
 - Open a new tab to see a fresh block; the layout adapts automatically to the viewport and your display settings.
@@ -36,7 +40,7 @@ The command safely recreates only `dist/chrome/`, `dist/firefox/`, and the versi
 
 ## Settings Page
 - **Content Sources:** Configure channel slugs, specific block IDs, and the block types (filters) to show. Blocks are cached in IndexedDB, and cache size, refresh timing, inspection, and storage budget controls are available in **Current random pool**.
-- **Display:** Adjust block amount and size, theme, bar components, and supporting block information. Click **Save display settings** to apply without triggering a cache refresh.
+- **Display:** Adjust block amount and size, theme (System, Light, Dark) and colour (Default, Soft, Cold, Warm), bar components, and supporting block information. Click **Save display settings** to apply without triggering a cache refresh.
 - **Global actions:** Use **Reset to defaults** to load the out-of-box configuration into the form (Image/Text filters, default channels, one block, auto sizing).
 
 ## Screenshots

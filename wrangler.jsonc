@@ -1,0 +1,16 @@
+{
+  "$schema": "https://unpkg.com/wrangler/config-schema.json",
+  // The website (website/) as Workers static assets. The extension is not deployed from here.
+  "name": "are-na-blocks-new-tab",
+  "compatibility_date": "2026-11-27",
+  "assets": {
+    "directory": "./website",
+    // Same as Pages did with an index.html and no 404.html: unknown paths get index.html.
+    "not_found_handling": "single-page-application"
+  },
+  "workers_dev": true,
+  "preview_urls": true,
+  "routes": [
+    { "pattern": "abnt.lok.computer", "custom_domain": true }
+  ]
+}

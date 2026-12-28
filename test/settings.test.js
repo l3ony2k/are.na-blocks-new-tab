@@ -30,6 +30,7 @@ const settingsLike = (random) => {
         showHeader: () => random.pick([true, false, undefined, 0, 1, "", "no"]),
         showFooter: () => random.pick([true, false, undefined, 0, 1, "", "no"]),
         theme: () => random.pick(["system", "light", "dark", "x", undefined]),
+        color: () => random.pick(["default", "soft", "cold", "warm", "x", undefined]),
         tileSize: () => random.pick([...TILE_SIZE_OPTIONS, "xxl", undefined]),
         includeFeed: () => random.junk(),
         cacheBudgetMb: () => random.pick([0, 1, 4.6, 5, 25, 100.4, "30", -1, NaN, Infinity, null, undefined]),
@@ -80,6 +81,7 @@ test("a99f92c: every field lands in its allowed domain", async () => {
         settings.filters.forEach((filter) => assert.ok(BLOCK_TYPES.includes(filter)));
         assert.ok(Number.isInteger(settings.blockCount) && settings.blockCount >= 1 && settings.blockCount <= 6);
         assert.ok(["system", "light", "dark"].includes(settings.theme));
+        assert.ok(["default", "soft", "cold", "warm"].includes(settings.color));
         assert.ok(TILE_SIZE_OPTIONS.includes(settings.tileSize));
         assert.ok(DATE_FORMATS.includes(settings.dateFormat));
         assert.ok(TIME_FORMATS.includes(settings.timeFormat));

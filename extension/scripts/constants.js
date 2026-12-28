@@ -52,6 +52,7 @@ export const DEFAULT_SETTINGS = {
     showFooter: true,
     filters: ["Image", "Text"],
     theme: "system",
+    color: "default",
     tileSize: "auto",
     includeFeed: false,
     accountChannelSlugs: [],
@@ -81,6 +82,9 @@ export const CACHE_STATE = {
 export const MESSAGES = {
     refreshCache: "arena-cache-refresh"
 };
+
+export const THEMES = ["system", "light", "dark"];
+export const COLORS = ["default", "soft", "cold", "warm"];
 
 export const TILE_SIZE_OPTIONS = ["auto", "xs", "s", "m", "l", "xl"];
 

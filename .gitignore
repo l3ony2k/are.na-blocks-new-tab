@@ -1,3 +1,5 @@
 /docs/log.txt
 /dist/
 .DS_Store
+/.wrangler/
+/.cloudflare/

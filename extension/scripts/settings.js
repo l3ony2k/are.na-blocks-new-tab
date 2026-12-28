@@ -21,7 +21,7 @@ import { requestArenaAuthenticationPermission } from "./arena-permission.js";
 import { createBarEditor } from "./bar-customization.js";
 import { enhanceSelects } from "./custom-select.js";
 import { canonicalizeSettings, classifySettingsChanges, parseSourceInput } from "./settings-model.js";
-import { applyTheme } from "./theme.js";
+import { applyTheme, previewTheme } from "./theme.js";
 import { formatRelativeTime } from "./time.js";
 import { runtimeCacheLifecycle } from "./cache-refresh.js";
 import { clear, estimateBrowserStorage, listBlocks } from "./cache-store.js";
@@ -78,6 +78,7 @@ const elements = {
     includeFeed: document.getElementById("include-feed"),
     filters: document.querySelectorAll("input[name='filters']"),
     themeRadios: document.querySelectorAll("input[name='theme']"),
+    colorRadios: document.querySelectorAll("input[name='color']"),
     blockMetaFields: document.querySelectorAll("input[name='blockMetaFields']"),
     barComponentSelects: document.querySelectorAll("select[data-bar-slot]"),
     barFormatOptions: document.getElementById("bar-format-options"),
@@ -148,7 +149,12 @@ const elements = {
     cacheApprovalIncreaseButton: document.getElementById("cache-approval-increase")
 };
 
+// Separates small facts on one line: space, not a dot.
+const GAP = "\u2003";
+
 const SOURCE_HINT = "Paste a link such as are.na/lok/ephemeral-visions or are.na/block/40240825";
+
+const CLOSE_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>';
 
 const TILE_SIZE_LABEL_MAP = {
     auto: "Auto",
@@ -239,7 +245,7 @@ async function init() {
     try {
         await hydrateState();
         populateForm();
-        applyTheme(state.settings.theme);
+        applyTheme(state.settings);
         updateCacheInfo();
         renderAccountState();
         wireEvents();
@@ -308,6 +314,9 @@ function populateForm(settings = state.settings) {
     elements.themeRadios.forEach((radio) => {
         radio.checked = radio.value === settings.theme;
     });
+    elements.colorRadios.forEach((radio) => {
+        radio.checked = radio.value === settings.color;
+    });
     barEditor.write(settings.barLayout);
     if (elements.dateFormat) {
         elements.dateFormat.value = settings.dateFormat;
@@ -335,12 +344,13 @@ function wireEvents() {
         updateTileSizeOutput();
         updateDirtyState();
     });
-    elements.themeRadios.forEach((radio) => {
-        radio.addEventListener("change", (event) => {
-            if (event.target.checked) {
-                applyTheme(event.target.value);
-                updateDirtyState();
-            }
+    // The chart is a canvas, so it keeps its colours until it is drawn again.
+    window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", redrawPoolChart);
+    [...elements.themeRadios, ...elements.colorRadios].forEach((radio) => {
+        radio.addEventListener("change", () => {
+            previewTheme(getSelectedTheme());
+            redrawPoolChart();
+            updateDirtyState();
         });
     });
     elements.barComponentSelects.forEach((select) => {
@@ -415,6 +425,10 @@ function wireEvents() {
         renderAccountCatalog();
     }));
     elements.channelFilter?.addEventListener("input", () => renderAccountCatalog());
+
+    document.querySelectorAll("[data-dialog-dismiss]").forEach((button) => {
+        button.addEventListener("click", () => document.getElementById(button.dataset.dialogDismiss)?.click());
+    });
 
     storage?.onChanged?.addListener(handleStorageChange);
 }
@@ -493,7 +507,10 @@ function updateActiveSettingsSection() {
 }
 
 function getSelectedTheme() {
-    return checkedValues(elements.themeRadios)[0] || DEFAULT_SETTINGS.theme;
+    return {
+        theme: checkedValues(elements.themeRadios)[0] || DEFAULT_SETTINGS.theme,
+        color: checkedValues(elements.colorRadios)[0] || DEFAULT_SETTINGS.color
+    };
 }
 
 function getSourceKind() {
@@ -569,7 +586,7 @@ function handleSourceAdd() {
     if (invalid.length) {
         notes.push(`Could not read ${listNames(invalid)}`);
     }
-    setSourceNote(notes.join(" · "), invalid.length && !added.length ? "error" : "");
+    setSourceNote(notes.join(". "), invalid.length && !added.length ? "error" : "");
     if (added.length) {
         handleSourcesChanged();
     }
@@ -645,11 +662,11 @@ function createSourceRow({ kind, kindLabel, title, meta, status, statusTone = ""
     }
     const remove = document.createElement("button");
     remove.type = "button";
-    remove.className = "source-remove";
+    remove.className = "icon-button source-remove";
     remove.dataset.removeKind = kind;
     remove.dataset.value = value;
     remove.setAttribute("aria-label", removeLabel);
-    remove.textContent = "×";
+    remove.innerHTML = CLOSE_ICON;
     item.append(kindNode, copy, statusNode, remove);
     return item;
 }
@@ -688,7 +705,7 @@ function renderSourceList() {
             kind: "channel",
             kindLabel: "Channel",
             title: title || slug,
-            meta: title ? `${slug} · ${origin}` : origin,
+            meta: title ? `${slug}${GAP}${origin}` : origin,
             value: slug,
             removeLabel: `Remove ${title || slug} from your pool`,
             ...statusFor(slug)
@@ -724,7 +741,7 @@ function renderSourceList() {
             kind: "feed",
             kindLabel: "Feed",
             title: "Your feed",
-            meta: "latest items · from your account",
+            meta: `latest items${GAP}from your account`,
             value: "feed",
             removeLabel: "Remove your feed from your pool",
             ...feedStatus
@@ -747,7 +764,7 @@ function renderSourceTotal() {
     }
     const blockCount = state.overview?.blockCount || 0;
     if (!blockCount) {
-        elements.sourceTotal.textContent = "Nothing cached yet · Save & refresh to fetch these sources";
+        elements.sourceTotal.textContent = "Nothing cached yet. Save & refresh to fetch these sources";
         return;
     }
     const counts = getPoolTypeCounts();
@@ -764,7 +781,7 @@ function renderSourceTotal() {
     if (state.sourcesDirty) {
         parts.push("changes apply when you save");
     }
-    elements.sourceTotal.textContent = parts.join(" · ");
+    elements.sourceTotal.textContent = parts.join(GAP);
 }
 
 function gatherSourceSettings() {
@@ -786,7 +803,7 @@ function gatherDisplaySettings() {
         showHeader: Boolean(elements.showHeader?.checked),
         showFooter: Boolean(elements.showFooter?.checked),
         tileSize: TILE_SIZE_OPTIONS[tileIndex] || DEFAULT_SETTINGS.tileSize,
-        theme: getSelectedTheme(),
+        ...getSelectedTheme(),
         barLayout: barEditor.read(),
         dateFormat: elements.dateFormat?.value || DEFAULT_SETTINGS.dateFormat,
         timeFormat: elements.timeFormat?.value || DEFAULT_SETTINGS.timeFormat,
@@ -812,7 +829,7 @@ async function handleDisplaySave(event) {
     updateWorking(true, "Saving display settings...");
     try {
         state.settings = await saveSettings(nextSettings);
-        applyTheme(state.settings.theme);
+        applyTheme(state.settings);
         updateDirtyState();
         showStatus("Display settings saved.");
     } catch (error) {
@@ -826,7 +843,8 @@ async function handleDisplaySave(event) {
 function handleReset(event) {
     event.preventDefault();
     populateForm(canonicalizeSettings());
-    applyTheme(DEFAULT_SETTINGS.theme);
+    previewTheme(DEFAULT_SETTINGS);
+    redrawPoolChart();
     updateDirtyState();
     showStatus("Defaults loaded. Save to apply.");
 }
@@ -1236,7 +1254,7 @@ function renderAccountState() {
         const stateLabel = document.createElement("span");
         stateLabel.className = "account-state";
         stateLabel.textContent = connected
-            ? `Connected as ${state.auth.user.name}${state.auth.user.slug ? ` · @${state.auth.user.slug}` : ""}`
+            ? `Connected as ${state.auth.user.name}${state.auth.user.slug ? `${GAP}@${state.auth.user.slug}` : ""}`
             : "Not connected";
         elements.accountSummary.appendChild(stateLabel);
     }
@@ -1326,7 +1344,7 @@ function renderChannelPicker(container, channels, emptyLabel, query = "") {
         if (typed.has(channel.slug)) {
             details.push("added by you");
         }
-        meta.textContent = details.join(" · ");
+        meta.textContent = details.join(GAP);
         copy.append(title, meta);
         label.append(input, copy);
         container.appendChild(label);
@@ -1424,7 +1442,7 @@ function renderCacheStatusText() {
         const dueText = Date.now() >= dueAt
             ? "refresh due now"
             : `refresh due in ${formatDuration(dueAt - Date.now())}`;
-        elements.cacheInfo.textContent = `Updated ${formatRelativeTime(timestamp)} · ${dueText}`;
+        elements.cacheInfo.textContent = `Updated ${formatRelativeTime(timestamp)}${GAP}${dueText}`;
     } else {
         elements.cacheInfo.textContent = "No cache yet";
     }
@@ -1487,6 +1505,7 @@ function renderPoolTypeChart(canvas, counts, activeTypes) {
     canvas.height = Math.round(size * ratio);
     context.setTransform(ratio, 0, 0, ratio, 0, 0);
     context.clearRect(0, 0, size, size);
+    const inactiveColor = getComputedStyle(canvas).color;
     const total = BLOCK_TYPES.reduce((sum, type) => sum + counts[type], 0);
     const summary = BLOCK_TYPES.map(type => `${type} ${counts[type]}`).join(", ");
     canvas.setAttribute("aria-label", total ? `Current random pool: ${summary}` : "Current random pool is empty");
@@ -1495,7 +1514,7 @@ function renderPoolTypeChart(canvas, counts, activeTypes) {
     if (!total) {
         context.beginPath();
         context.arc(center, center, radius, 0, Math.PI * 2);
-        context.fillStyle = "#c5c5c5";
+        context.fillStyle = inactiveColor;
         context.fill();
         return;
     }
@@ -1509,7 +1528,7 @@ function renderPoolTypeChart(canvas, counts, activeTypes) {
         context.moveTo(center, center);
         context.arc(center, center, radius, angle, angle + slice);
         context.closePath();
-        context.fillStyle = activeTypes.has(type) ? POOL_TYPE_COLORS[type] : "#c5c5c5";
+        context.fillStyle = activeTypes.has(type) ? POOL_TYPE_COLORS[type] : inactiveColor;
         context.fill();
         angle += slice;
     });
@@ -1531,7 +1550,7 @@ function renderPoolList(container, values, emptyLabel, showBlockDetails = false)
         const item = document.createElement("li");
         if (showBlockDetails) {
             const type = value?.kind || value?.type || "Unknown";
-            item.textContent = value?.title ? `${value.id} · ${type} · ${value.title}` : `${value.id} · ${type}`;
+            item.textContent = [value.id, type, value.title].filter(Boolean).join(GAP);
         } else {
             item.textContent = value;
         }
@@ -1615,7 +1634,7 @@ function handleStorageChange(changes, area) {
         getSettings().then((settings) => {
             state.settings = settings;
             populateForm();
-            applyTheme(settings.theme);
+            applyTheme(settings);
             updateDirtyState();
         });
     }
@@ -1713,7 +1732,7 @@ async function handleSaveAll(event) {
     try {
         state.settings = await saveSettings(nextSettings);
         syncSourceState(state.settings);
-        applyTheme(state.settings.theme);
+        applyTheme(state.settings);
         handleSourcesChanged();
         if (changes.sourcesChanged || !state.overview?.blockCount) {
             showStatus("Settings saved. Refreshing cache...");

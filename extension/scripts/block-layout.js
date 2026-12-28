@@ -12,7 +12,7 @@ const AUTO_TILE_MAX = 420;
 const AUTO_TILE_MIN = 120;
 const AUTO_TILE_STEP = 5;
 const TILE_GAP = 18;
-const CARD_SHADOW_OFFSET = 8;
+const CARD_SHADOW_OFFSET = 8; // How far the soft shadow reaches: 3px across + 5px blur
 
 export function createBlockLayout({ container, contentArea, renderCard }) {
     const document = container?.ownerDocument ?? globalThis.document;
@@ -46,8 +46,7 @@ export function createBlockLayout({ container, contentArea, renderCard }) {
     function applyTileSize(tileSize) {
         const isCompact = isCompactTileSize(tileSize);
         container.style.setProperty("--tile-size", `${tileSize}px`);
-        container.style.setProperty("--block-title-size", isCompact ? "0.9rem" : "1rem");
-        container.style.setProperty("--block-meta-size", isCompact ? "0.6rem" : "0.7rem");
+        container.style.setProperty("--block-title-size", isCompact ? "14px" : "16px");
     }
 
     function determineFixedLayout(count, viewport, requested) {

@@ -1,4 +1,4 @@
-import { BLOCK_TYPES, DEFAULT_SETTINGS, MIN_CACHE_BUDGET_MB, TILE_SIZE_OPTIONS } from "./constants.js";
+import { BLOCK_TYPES, COLORS, DEFAULT_SETTINGS, MIN_CACHE_BUDGET_MB, THEMES, TILE_SIZE_OPTIONS } from "./constants.js";
 import { normalizeBarLayout, normalizeDateFormat, normalizeTimeFormat } from "./bar-customization.js";
 import { normalizeBlockMetaFields } from "./customization.js";
 
@@ -9,6 +9,7 @@ const DISPLAY_FIELDS = [
     "showHeader",
     "showFooter",
     "theme",
+    "color",
     "tileSize",
     "barLayout",
     "dateFormat",
@@ -17,7 +18,6 @@ const DISPLAY_FIELDS = [
 ];
 const ARRAY_FIELDS = new Set(["channelSlugs", "blockIds", "filters", "accountChannelSlugs", "blockMetaFields"]);
 const SET_FIELDS = new Set(["filters", "accountChannelSlugs", "blockMetaFields"]);
-const THEMES = ["system", "light", "dark"];
 
 const unique = (values) => [...new Set(values)];
 
@@ -110,6 +110,7 @@ export const canonicalizeSettings = (value = DEFAULT_SETTINGS) => {
         showHeader: normalizeBoolean(source.showHeader, DEFAULT_SETTINGS.showHeader),
         showFooter: normalizeBoolean(source.showFooter, DEFAULT_SETTINGS.showFooter),
         theme: THEMES.includes(source.theme) ? source.theme : DEFAULT_SETTINGS.theme,
+        color: COLORS.includes(source.color) ? source.color : DEFAULT_SETTINGS.color,
         tileSize: TILE_SIZE_OPTIONS.includes(source.tileSize) ? source.tileSize : DEFAULT_SETTINGS.tileSize,
         includeFeed: Boolean(source.includeFeed),
         // A channel lives in one list only. A typed slug wins, because it

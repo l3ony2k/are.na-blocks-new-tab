@@ -4,6 +4,8 @@
         <meta charset="UTF-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1.0" />
         <title>are.na blocks new tab · settings</title>
+        <link rel="preload" href="../assets/fonts/mono-regular.woff2" as="font" type="font/woff2" crossorigin>
+        <script src="../scripts/theme-boot.js"></script>
         <link rel="stylesheet" href="../styles/style.css" />
         <script type="module" src="../scripts/settings.js" defer></script>
     </head>
@@ -89,7 +91,7 @@
                                 <span class="notice">New tabs show only the checked types. Changing them does not refetch.</span>
                             </fieldset>
 
-                            <div class="settings-actions settings-actions--compact settings-actions--cache">
+                            <div class="settings-actions">
                                 <button class="button source-save-button" type="button" id="save-refresh">Save &amp; refresh</button>
                             </div>
 
@@ -126,7 +128,7 @@
                             <fieldset>
                                 <legend>Connection</legend>
                                 <div class="account-summary" id="account-summary">
-                                    <button class="button button--danger-hover" id="disconnect-arena" type="button" hidden>Disconnect</button>
+                                    <button class="button button--danger-text" id="disconnect-arena" type="button" hidden>Disconnect</button>
                                     <span class="account-state">Not connected</span>
                                 </div>
                                 <div class="account-token-panel" id="account-token-panel">
@@ -148,10 +150,16 @@
                             <h2 class="settings-section-heading" id="display-heading">Display</h2>
                             <fieldset>
                                 <legend>Theme</legend>
-                                <div class="theme-options">
+                                <div class="theme-options" role="radiogroup" aria-label="Brightness">
                                     <label class="inline"><input type="radio" name="theme" value="system" checked /> <span>System</span></label>
                                     <label class="inline"><input type="radio" name="theme" value="light" /> <span>Light</span></label>
                                     <label class="inline"><input type="radio" name="theme" value="dark" /> <span>Dark</span></label>
+                                </div>
+                                <div class="theme-options" role="radiogroup" aria-label="Colour">
+                                    <label class="inline"><input type="radio" name="color" value="default" checked /> <span>Default</span></label>
+                                    <label class="inline"><input type="radio" name="color" value="soft" /> <span>Soft</span></label>
+                                    <label class="inline"><input type="radio" name="color" value="cold" /> <span>Cold</span></label>
+                                    <label class="inline"><input type="radio" name="color" value="warm" /> <span>Warm</span></label>
                                 </div>
                             </fieldset>
 
@@ -258,7 +266,7 @@
                                 <span class="notice">Fields with no value on a block stay hidden. Disable every field for an image/content-only card.</span>
                             </fieldset>
 
-                            <div class="settings-actions settings-actions--compact">
+                            <div class="settings-actions">
                                 <button class="button" type="button" id="save-display">Save display settings</button>
                                 <button class="button" type="reset">Reset to defaults</button>
                             </div>
@@ -293,6 +301,11 @@
                             <fieldset class="settings-changelog">
                                 <legend>Changelog</legend>
                                 <ul class="changelog-list">
+                                    <li class="changelog-item">
+                                        <span class="changelog-version">v0.3.0</span>
+                                        <span class="changelog-date">2026-12-28</span>
+                                        <span class="changelog-desc">New look: one typeface everywhere, clearer text, larger controls on touch screens. Add the Soft, Cold and Warm colours. A chosen theme no longer flashes on a new tab, and bookmark names in menus are no longer cut short</span>
+                                    </li>
                                     <li class="changelog-item">
                                         <span class="changelog-version">v0.2.3</span>
                                         <span class="changelog-date">2026-12-08</span>
@@ -420,8 +433,11 @@
                 id="manage-cache-dialog"
                 aria-labelledby="manage-cache-dialog-title"
             >
-                <div class="settings-dialog-body">
+                <div class="settings-dialog-title">
                     <h2 id="manage-cache-dialog-title">Manage cache</h2>
+                    <button class="icon-button" type="button" data-dialog-dismiss="manage-cache-close" aria-label="Close"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" /></svg></button>
+                </div>
+                <div class="settings-dialog-body">
                     <dl class="cache-manage-stats">
                         <div><dt>Cached blocks</dt><dd id="manage-cache-count">0</dd></div>
                         <div><dt>Approximate size</dt><dd id="manage-cache-size">0 B</dd></div>
@@ -433,11 +449,11 @@
                     <p class="cache-budget-feedback" id="cache-budget-feedback" role="status" hidden></p>
                     <p class="notice" id="cache-over-budget-notice" hidden></p>
                 </div>
-                <div class="settings-dialog-actions settings-dialog-actions--wrap">
-                    <button class="button" id="save-cache-budget" type="button">Save budget</button>
-                    <button class="button" id="refresh-cache-now" type="button">Refresh now</button>
-                    <button class="button button--danger-hover" id="clear-cache-button" type="button">Clear cache</button>
+                <div class="settings-dialog-actions">
+                    <button class="button button--danger-text is-aside" id="clear-cache-button" type="button">Clear cache</button>
                     <button class="button" id="manage-cache-close" type="button">Close</button>
+                    <button class="button" id="refresh-cache-now" type="button">Refresh now</button>
+                    <button class="button button--primary" id="save-cache-budget" type="button">Save budget</button>
                 </div>
             </dialog>
 
@@ -447,15 +463,18 @@
                 aria-labelledby="cache-approval-dialog-title"
                 aria-describedby="cache-approval-dialog-description"
             >
-                <div class="settings-dialog-body">
+                <div class="settings-dialog-title">
                     <h2 id="cache-approval-dialog-title">Increase cache budget?</h2>
+                    <button class="icon-button" type="button" data-dialog-dismiss="cache-approval-keep" aria-label="Close"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" /></svg></button>
+                </div>
+                <div class="settings-dialog-body">
                     <p id="cache-approval-dialog-description"></p>
                     <p class="notice" id="cache-approval-quota" hidden>There is not enough browser storage available. Reduce your sources or free browser storage before trying again.</p>
                 </div>
-                <div class="settings-dialog-actions settings-dialog-actions--stacked">
+                <div class="settings-dialog-actions">
                     <button class="button" id="cache-approval-keep" type="button">Keep current cache</button>
                     <button class="button" id="cache-approval-review-sources" type="button">Review sources</button>
-                    <button class="button" id="cache-approval-increase" type="button">Increase budget and refresh</button>
+                    <button class="button button--primary" id="cache-approval-increase" type="button">Increase budget and refresh</button>
                 </div>
             </dialog>
 
@@ -465,8 +484,11 @@
                 aria-labelledby="clear-cache-dialog-title"
                 aria-describedby="clear-cache-dialog-description"
             >
-                <div class="settings-dialog-body">
+                <div class="settings-dialog-title">
                     <h2 id="clear-cache-dialog-title">Clear all cached blocks?</h2>
+                    <button class="icon-button" type="button" data-dialog-dismiss="clear-cache-cancel" aria-label="Close"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" /></svg></button>
+                </div>
+                <div class="settings-dialog-body">
                     <p id="clear-cache-dialog-description">
                         This removes every cached block from this browser. Your sources, display settings, and Are.na account remain saved.
                     </p>
@@ -483,8 +505,11 @@
                 aria-labelledby="disconnect-arena-dialog-title"
                 aria-describedby="disconnect-arena-dialog-description"
             >
-                <div class="settings-dialog-body">
+                <div class="settings-dialog-title">
                     <h2 id="disconnect-arena-dialog-title">Disconnect your Are.na account?</h2>
+                    <button class="icon-button" type="button" data-dialog-dismiss="disconnect-arena-cancel" aria-label="Close"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" /></svg></button>
+                </div>
+                <div class="settings-dialog-body">
                     <p id="disconnect-arena-dialog-description">Channels you picked from your account and your feed leave the pool. Channels and blocks you added yourself stay.</p>
                 </div>
                 <div class="settings-dialog-actions">

@@ -3,7 +3,7 @@ import { formatRelativeTime } from "./time.js";
 import { bookmarks, runtime, storage } from "./extension-api.js";
 import { pickRandom } from "./cache-store.js";
 import { getSettings } from "./storage.js";
-import { applyTheme } from "./theme.js";
+import { applyTheme, whenFontReady } from "./theme.js";
 import { runtimeCacheLifecycle } from "./cache-refresh.js";
 import { getBlockMetaItems, hostnameFromUrl } from "./customization.js";
 import { createBarRenderer } from "./bar-customization.js";
@@ -197,7 +197,9 @@ const positionMenu = (menu, trigger, offset, isSubMenu) => {
     menu.style.top = `${Math.round(position.top)}px`;
     menu.style.maxHeight = `${position.maxHeight}px`;
     menu.style.overflowY = "auto";
-    menu.style.width = `${Math.min(menu.offsetWidth || 200, position.maxWidth)}px`;
+    // Rounded up: offsetWidth rounds to nearest, and half a pixel too little
+    // cuts every label off with an ellipsis.
+    menu.style.width = `${Math.min(Math.ceil(menu.getBoundingClientRect().width) || 200, position.maxWidth)}px`;
 };
 
 const positionRootMenu = (menu, trigger) => positionMenu(menu, trigger, BOOKMARK_MENU_OFFSET, false);
@@ -230,11 +232,12 @@ async function init() {
 async function hydrateState() {
     const [overview, settings] = await Promise.all([
         runtimeCacheLifecycle.read(),
-        getSettings()
+        getSettings(),
+        whenFontReady()
     ]);
     setOverview(overview);
     state.settings = settings;
-    applyTheme(settings.theme);
+    applyTheme(settings);
     barView.render(settings);
 }
 
@@ -543,7 +546,6 @@ const createBookmarkMenuFolder = (node, level) => {
     label.textContent = node.title || "Folder";
     const arrow = document.createElement("span");
     arrow.className = "bookmark-menu-arrow";
-    arrow.textContent = "›";
     button.append(label, arrow);
 
     const submenu = buildBookmarkMenu(node.children || [], level);
@@ -1121,7 +1123,7 @@ function handleStorageChange(changes, area) {
                 return;
             }
             if (displayChanged) {
-                applyTheme(settings.theme);
+                applyTheme(settings);
                 barView.render(settings);
             }
             if (!selectionChanged && state.currentBlocks.length) {
