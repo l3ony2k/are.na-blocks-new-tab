@@ -67,51 +67,66 @@
         if (show.title) info.append(make("h3", "block-title", block.title));
         if (show.info) {
             const meta = make("div", "block-meta-row");
-            if (block.date) meta.append(make("span", "", `Created: ${block.date}`));
+            // Small cards hide the names and keep the facts.
+            const fact = (tag, name, value) => {
+                const item = make(tag);
+                item.append(make("span", "fact-name", `${name}: `), value);
+                meta.append(item);
+                return item;
+            };
+            if (block.date) fact("span", "Created", block.date);
             if (block.id) {
-                const link = make("a", "", `Block: #${block.id}`);
+                const link = fact("a", "Block", `#${block.id}`);
                 link.href = `https://www.are.na/block/${block.id}`;
                 link.target = "_blank";
                 link.rel = "noopener";
-                meta.append(link);
             }
-            meta.append(make("span", "", `Type: ${block.type}`));
+            fact("span", "Type", block.type);
             info.append(meta);
         }
         if (info.childElementCount) node.append(info);
         return node;
     };
 
-    // The largest cards that fit, in the row count that allows them. Cards that
-    // come out very small drop their details and most of their margins.
-    const measure = (amount, gap, extra) => {
+    // The largest cards that fit, found by measuring them: titles and details
+    // take one line or three, so their height cannot be known beforehand.
+    const split = (cards, rows) => {
+        const rest = cards.slice();
+        return Array.from({ length: rows }, (_, row) => rest.splice(0, Math.ceil(rest.length / (rows - row))));
+    };
+    const fit = (cards, smallest, gap) => {
         const width = area.clientWidth - 32;
         const height = area.clientHeight - 32;
-        let best = { size: 0, rows: 1 };
-        for (let rows = 1; rows <= amount; rows += 1) {
-            const columns = Math.ceil(amount / rows);
-            const size = Math.min(420, (width - (columns - 1) * gap) / columns, (height - (rows - 1) * gap) / rows - extra);
-            if (size > best.size) best = { size, rows };
+        for (let size = Math.min(420, width); size >= smallest; size -= 4) {
+            area.style.setProperty("--tile-size", `${size}px`);
+            area.classList.toggle("is-compact", size < 190);
+            const heights = new Map(cards.map((node) => [node, node.offsetHeight]));
+            for (let rows = 1; rows <= cards.length; rows += 1) {
+                const lines = split(cards, rows);
+                const wide = lines[0].length * (size + gap) - gap;
+                const tall = lines.reduce((sum, line) => sum + Math.max(...line.map((node) => heights.get(node))) + gap, -gap);
+                if (wide <= width && tall <= height) return lines;
+            }
         }
-        return best;
+        return null;
     };
 
     const layout = (cards) => {
-        const info = show.title || show.info;
-        let best = measure(cards.length, GAP, 26 + (info ? 12 : 0) + (show.title ? 42 : 0) + (show.info ? 34 : 0) + (show.title && show.info ? 6 : 0));
-        const tiny = best.size < 120;
-        if (tiny) best = measure(cards.length, 10, 14 + (show.title ? 24 : 0));
-        area.style.setProperty("--tile-size", `${Math.floor(best.size)}px`);
-        area.classList.toggle("is-compact", best.size < 190);
-        area.classList.toggle("is-tiny", tiny);
-        let rest = cards.slice();
-        const rows = [];
-        for (let left = best.rows; left > 0; left -= 1) {
-            const row = make("div", "block-row");
-            row.append(...rest.splice(0, Math.ceil(rest.length / left)));
-            rows.push(row);
+        const trial = make("div", "block-row");
+        trial.append(...cards);
+        area.classList.remove("is-tiny");
+        area.replaceChildren(trial);
+        let lines = fit(cards, 120, GAP);
+        // Cards that come out very small drop their details and most margins.
+        if (!lines) {
+            area.classList.add("is-tiny");
+            lines = fit(cards, 60, 10) || split(cards, 2);
         }
-        area.replaceChildren(...rows);
+        area.replaceChildren(...lines.map((line) => {
+            const row = make("div", "block-row");
+            row.append(...line);
+            return row;
+        }));
     };
 
     const paint = (fresh = false) => {

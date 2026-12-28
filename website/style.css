@@ -588,6 +588,7 @@ kbd {
     display: flex;
     flex-direction: column;
     gap: 12px;
+    flex: none;
     width: var(--tile-size);
     padding: 12px;
     border: 1px solid var(--lok-line-outer);
@@ -694,6 +695,14 @@ kbd {
     color: var(--lok-muted);
     font-size: 11px;
     line-height: 1.4;
+}
+
+.block-meta-row > * {
+    white-space: nowrap;
+}
+
+.is-compact .fact-name {
+    display: none;
 }
 
 .block-meta-row a {
