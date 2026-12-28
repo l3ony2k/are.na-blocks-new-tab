@@ -11,6 +11,7 @@ const TILE_SIZE_MAP = {
 const AUTO_TILE_MAX = 420;
 const AUTO_TILE_MIN = 120;
 const AUTO_TILE_STEP = 5;
+const SMALL_TILE_MAX = 200; // Below this a card shows shorter details (.is-small in style.css)
 const TILE_GAP = 18;
 const CARD_SHADOW_OFFSET = 8; // How far the soft shadow reaches: 3px across + 5px blur
 
@@ -44,9 +45,9 @@ export function createBlockLayout({ container, contentArea, renderCard }) {
     }
 
     function applyTileSize(tileSize) {
-        const isCompact = isCompactTileSize(tileSize);
         container.style.setProperty("--tile-size", `${tileSize}px`);
-        container.style.setProperty("--block-title-size", isCompact ? "14px" : "16px");
+        container.style.setProperty("--block-title-size", isCompactTileSize(tileSize) ? "14px" : "16px");
+        container.classList.toggle("is-small", isSmallTileSize(tileSize));
     }
 
     function determineFixedLayout(count, viewport, requested) {
@@ -112,15 +113,15 @@ export function createBlockLayout({ container, contentArea, renderCard }) {
     }
 
     // Every card is a fixed tile-size preview plus chrome and a line-clamped info
-    // block. Narrowing a card never shortens its info, so within one font regime
+    // block. Narrowing a card never shortens its info, so within one style regime
     // the space a card needs beyond the tile size can only grow as tiles shrink.
     // That gives a lower bound on each card height at smaller sizes, and lets the
     // search skip, without a forced layout, sizes no layout could fit.
     function createFitLowerBound(layouts, cardHeights, measuredSize, viewport, padding) {
         const overheads = cardHeights.map((height) => Math.max(0, height - measuredSize - 1));
-        const measuredCompact = isCompactTileSize(measuredSize);
+        const measuredRegime = tileRegime(measuredSize);
         return (size) => {
-            if (size >= measuredSize || isCompactTileSize(size) !== measuredCompact) {
+            if (size >= measuredSize || tileRegime(size) !== measuredRegime) {
                 return false;
             }
             const minimumHeights = overheads.map((overhead) => size + overhead);
@@ -388,6 +389,15 @@ export function createBlockLayout({ container, contentArea, renderCard }) {
 
 function isCompactTileSize(tileSize) {
     return tileSize <= TILE_SIZE_MAP.s;
+}
+
+function isSmallTileSize(tileSize) {
+    return tileSize < SMALL_TILE_MAX;
+}
+
+// Sizes in one regime share the same title size and the same details.
+function tileRegime(tileSize) {
+    return Number(isCompactTileSize(tileSize)) + Number(isSmallTileSize(tileSize));
 }
 
 function emptyLayout() {

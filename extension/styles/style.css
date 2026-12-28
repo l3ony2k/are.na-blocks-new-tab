@@ -682,9 +682,11 @@ body[data-page="new-tab"] #content-area.is-scroll-x {
     line-height: 1.4;
 }
 
+/* A value that does not fit beside its label goes under it instead of being cut. */
 .block-meta-item {
     display: inline-flex;
-    gap: 4px;
+    flex-wrap: wrap;
+    gap: 0 4px;
     min-width: 0;
     max-width: 100%;
 }
@@ -695,9 +697,27 @@ body[data-page="new-tab"] #content-area.is-scroll-x {
 
 .block-meta-value {
     display: inline-block;
-    max-width: 220px;
+    max-width: min(220px, 100%);
     overflow: hidden;
     text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* Small cards: labels that say nothing new are only read aloud, and the description is one line. */
+.is-small .block-description {
+    -webkit-line-clamp: 1;
+}
+
+.is-small .block-meta-row {
+    column-gap: 8px;
+}
+
+.is-small .block-meta-label.is-plain {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
     white-space: nowrap;
 }
 

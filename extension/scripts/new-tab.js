@@ -1004,13 +1004,20 @@ function populateCard(article, block) {
     article.classList.toggle("block-card--no-info", !infoVisible);
 }
 
+const DATE_META_KEYS = new Set(["createdAt", "updatedAt", "connectedAt"]);
+
 function renderBlockMeta(container, block) {
     const items = getBlockMetaItems(block, state.settings?.blockMetaFields);
+    // A small card hides these labels: the value alone says what it is.
+    // A date keeps its label when another date sits next to it.
+    const hasOneDate = items.filter((item) => DATE_META_KEYS.has(item.key)).length === 1;
+    const isPlain = (key) => key === "blockId" || key === "type" || (hasOneDate && DATE_META_KEYS.has(key));
     container.replaceChildren(...items.map((item) => {
         const wrapper = document.createElement("span");
         wrapper.className = "block-meta-item";
         const label = document.createElement("span");
         label.className = "block-meta-label";
+        label.classList.toggle("is-plain", isPlain(item.key));
         label.textContent = `${item.label}:`;
         const value = document.createElement(item.href ? "a" : "span");
         value.className = "block-meta-value";
