@@ -22,14 +22,13 @@
 
     const show = () => {
         items.forEach((item) => item.setAttribute("aria-checked", String(root.dataset[item.dataset.key] === item.dataset.value)));
+        document.querySelectorAll(".swatch-button").forEach((item) => item.setAttribute("aria-pressed", String(root.dataset.color === item.dataset.value)));
+        document.querySelectorAll("[data-pick]").forEach((item) => item.setAttribute("aria-pressed", String(item.dataset.pick === `${root.dataset.theme} ${root.dataset.color}`)));
         label.textContent = title(root.dataset.theme);
         document.querySelector("#theme-toggle path").setAttribute("d", ICONS[root.dataset.theme] || ICONS.system);
     };
 
-    menu.addEventListener("click", (event) => {
-        const item = event.target.closest("button");
-        if (!item) return;
-        const { key, value } = item.dataset;
+    const pick = (key, value) => {
         root.dataset[key] = value;
         try {
             if (value === CHOICES[key][0]) localStorage.removeItem(`abnt-${key}`);
@@ -38,6 +37,19 @@
             // Storage is blocked: the choice lasts until the page closes.
         }
         show();
+    };
+
+    // The menu, the demo's swatches and the eight looks all set the same two values.
+    document.addEventListener("click", (event) => {
+        const item = event.target.closest("[data-key], [data-pick]");
+        if (!item) return;
+        if (item.dataset.key) {
+            pick(item.dataset.key, item.dataset.value);
+            return;
+        }
+        const [theme, color] = item.dataset.pick.split(" ");
+        pick("theme", theme);
+        pick("color", color);
     });
     menu.addEventListener("toggle", (event) => {
         if (event.newState === "open") items.find((item) => item.getAttribute("aria-checked") === "true")?.focus();

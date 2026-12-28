@@ -21,7 +21,7 @@ The shared source is in `extension/`. Its manifest is the canonical Chrome manif
 
 ## Website
 
-`website/` is the static page at abnt.lok.computer, served by Cloudflare Workers (`wrangler.jsonc`). It has no build step. The colour variables, fonts and `scroll.js` are the same as the extension's; change both together.
+`website/` is the static page at abnt.lok.computer, served by Cloudflare Workers (`wrangler.jsonc`). It has no build step. `demo.js` runs the playable new tab; its pictures in `website/art/` are generated, and Are.na is asked only when a visitor loads a channel. The colour variables, fonts and `scroll.js` are the same as the extension's; change both together.
 
 ## Packaging
 
