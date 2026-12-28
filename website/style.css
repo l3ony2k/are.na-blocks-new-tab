@@ -658,8 +658,27 @@ kbd {
     -webkit-box-orient: vertical;
 }
 
+/* Small cards: one line for the title, one for the facts */
+.is-compact .block-card {
+    gap: 8px;
+    padding: 8px;
+}
+
+.is-compact .block-info {
+    gap: 2px;
+}
+
 .is-compact .block-title {
     font-size: 13px;
+    -webkit-line-clamp: 1;
+    word-break: break-all;
+}
+
+.is-compact .block-meta-row {
+    /* What does not fit whole wraps to a second line, which is hidden. */
+    gap: 0 8px;
+    height: 1.4em;
+    overflow: hidden;
 }
 
 .is-tiny,

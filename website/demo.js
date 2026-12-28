@@ -88,45 +88,41 @@
         return node;
     };
 
+    // Cards per row for each amount. The small pictures under "One block or
+    // six" are drawn from the same table, so they always match the demo.
+    const narrow = matchMedia("(max-width: 767px)");
+    const shapeOf = (amount) => [[], [1], [2], narrow.matches ? [2, 1] : [3], [2, 2], [3, 2], [3, 3]][amount];
+
     // The largest cards that fit, found by measuring them: titles and details
     // take one line or three, so their height cannot be known beforehand.
-    const split = (cards, rows) => {
-        const rest = cards.slice();
-        return Array.from({ length: rows }, (_, row) => rest.splice(0, Math.ceil(rest.length / (rows - row))));
-    };
-    const fit = (cards, smallest, gap) => {
+    const fit = (lines, smallest, gap) => {
         const width = area.clientWidth - 32;
         const height = area.clientHeight - 32;
-        for (let size = Math.min(420, width); size >= smallest; size -= 4) {
+        const columns = lines[0].length;
+        const widest = Math.floor((width - (columns - 1) * gap) / columns);
+        for (let size = Math.min(420, widest); size >= smallest; size -= 4) {
             area.style.setProperty("--tile-size", `${size}px`);
             area.classList.toggle("is-compact", size < 190);
-            const heights = new Map(cards.map((node) => [node, node.offsetHeight]));
-            for (let rows = 1; rows <= cards.length; rows += 1) {
-                const lines = split(cards, rows);
-                const wide = lines[0].length * (size + gap) - gap;
-                const tall = lines.reduce((sum, line) => sum + Math.max(...line.map((node) => heights.get(node))) + gap, -gap);
-                if (wide <= width && tall <= height) return lines;
-            }
+            const tall = lines.reduce((sum, line) => sum + Math.max(...line.map((node) => node.offsetHeight)) + gap, -gap);
+            if (tall <= height) return true;
         }
-        return null;
+        return false;
     };
 
     const layout = (cards) => {
-        const trial = make("div", "block-row");
-        trial.append(...cards);
+        const rest = cards.slice();
+        const lines = shapeOf(cards.length).map((amount) => rest.splice(0, amount));
         area.classList.remove("is-tiny");
-        area.replaceChildren(trial);
-        let lines = fit(cards, 120, GAP);
-        // Cards that come out very small drop their details and most margins.
-        if (!lines) {
-            area.classList.add("is-tiny");
-            lines = fit(cards, 60, 10) || split(cards, 2);
-        }
         area.replaceChildren(...lines.map((line) => {
             const row = make("div", "block-row");
             row.append(...line);
             return row;
         }));
+        // Cards that come out very small drop their details and most margins.
+        if (!fit(lines, 110, GAP)) {
+            area.classList.add("is-tiny");
+            fit(lines, 60, 10);
+        }
     };
 
     const paint = (fresh = false) => {
@@ -331,6 +327,20 @@
         thumbs.forEach((thumb) => thumb.classList.toggle("is-off", !on.has(thumb.dataset.slug)));
     };
     $("pool").addEventListener("change", syncPool);
+
+    const drawShapes = () => document.querySelectorAll("[data-count]").forEach((button) => {
+        button.querySelectorAll("span").forEach((row) => row.remove());
+        button.prepend(...shapeOf(Number(button.dataset.count)).map((amount) => {
+            const row = make("span");
+            row.append(...Array.from({ length: amount }, () => make("i")));
+            return row;
+        }));
+    });
+    drawShapes();
+    narrow.addEventListener("change", () => {
+        drawShapes();
+        paint();
+    });
 
     document.querySelectorAll("[data-count]").forEach((button) => button.addEventListener("click", () => {
         stop();
