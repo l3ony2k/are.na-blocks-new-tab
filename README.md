@@ -27,7 +27,7 @@ PowerShell 7 and Node.js are required. Generate both browser builds and root-cor
 pwsh -File scripts/package-extension.ps1
 ```
 
-The command safely recreates only `dist/chrome/`, `dist/firefox/`, and the versioned archives. For version `0.2.2`, it produces `dist/abnt-chrome-v0.2.2.zip` and `dist/abnt-firefox-v0.2.2.zip`. Everything under `dist/` is generated and ignored by Git.
+The command safely recreates only `dist/chrome/`, `dist/firefox/`, and the versioned archives. For version `0.2.3`, it produces `dist/abnt-chrome-v0.2.3.zip` and `dist/abnt-firefox-v0.2.3.zip`. Everything under `dist/` is generated and ignored by Git.
 
 ## Using the New Tab
 - Open a new tab to see a fresh block; the layout adapts automatically to the viewport and your display settings.

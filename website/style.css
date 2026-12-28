@@ -935,6 +935,9 @@ textarea {
 }
 
 .hero-cta {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     font-size: 1rem;
     padding: 12px 28px;
     width: clamp(200px, 18vw, 260px);
@@ -1070,8 +1073,10 @@ textarea {
 }
 
 @media (max-width: 720px) {
+    /* A phone-width preview needs portrait proportions for the sample card
+       to fit; at 4 / 3 it overflowed and was cropped top and bottom. */
     .browser-content {
-        aspect-ratio: 4 / 3;
+        aspect-ratio: 4 / 5;
     }
 }
 

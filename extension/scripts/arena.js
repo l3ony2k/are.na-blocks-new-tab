@@ -1,6 +1,6 @@
 import { BLOCK_TYPES } from "./constants.js";
 import { fetchArenaBlock, fetchArenaChannel, fetchArenaChannelContentsPage, fetchArenaFeedPage } from "./arena-client.js";
-import { sanitizeHtml, toPlainText } from "./sanitize.js";
+import { toPlainText } from "./sanitize.js";
 
 const PER_PAGE = 100;
 const MAX_PAGES = 10;
@@ -29,7 +29,6 @@ const safeUrl = (url) => {
         return null;
     }
 };
-const getRenderedHtml = (value) => sanitizeHtml(value?.html || "");
 const getRenderedPlainText = (value) => value?.plain || toPlainText(value?.html || "") || value?.markdown || "";
 
 const deriveTitle = (item, contentText, descriptionText) =>
@@ -126,39 +125,6 @@ const normalizeConnection = (connection) => {
     };
 };
 
-const extractImageVersions = (image) => {
-    if (!image) return null;
-
-    const readVersion = (version) => {
-        if (!version) return null;
-        const src = safeUrl(version.src);
-        const src2x = safeUrl(version.src_2x);
-
-        if (!src && !src2x) {
-            return null;
-        }
-
-        return {
-            src,
-            src2x,
-            width: Number.isFinite(version.width) ? version.width : null,
-            height: Number.isFinite(version.height) ? version.height : null
-        };
-    };
-
-    return {
-        original: {
-            src: safeUrl(image.src),
-            width: Number.isFinite(image.width) ? image.width : null,
-            height: Number.isFinite(image.height) ? image.height : null
-        },
-        small: readVersion(image.small),
-        medium: readVersion(image.medium),
-        large: readVersion(image.large),
-        square: readVersion(image.square)
-    };
-};
-
 const extractImage = (item) =>
     safeUrl(
         item.image?.small?.src_2x ||
@@ -182,10 +148,9 @@ const extractAttachment = (item) => {
 
 const extractEmbed = (item) => {
     if (!item.embed) return null;
-    const { url, html, type, title, author_name, author_url, thumbnail_url, width, height } = item.embed;
+    const { url, type, title, author_name, author_url, thumbnail_url, width, height } = item.embed;
     return {
         url: safeUrl(url),
-        html: sanitizeHtml(html || ""),
         type: type || null,
         title: title || null,
         authorName: author_name || null,
@@ -198,8 +163,6 @@ const extractEmbed = (item) => {
 
 const normalizeArenaItem = (item, context = {}) => {
     const kind = item.type || item.base_type || "Unknown";
-    const descriptionHtml = getRenderedHtml(item.description);
-    const contentHtml = getRenderedHtml(item.content);
     const descriptionText = getRenderedPlainText(item.description);
     const contentText = getRenderedPlainText(item.content);
     const owner = normalizeOwner(item.owner || item.user);
@@ -219,9 +182,7 @@ const normalizeArenaItem = (item, context = {}) => {
         slug: item.slug || null,
         title: deriveTitle(item, contentText, descriptionText),
         arenaUrl: buildArenaUrl(item),
-        descriptionHtml,
         descriptionText,
-        contentHtml,
         contentText,
         createdAt: item.created_at || null,
         updatedAt: item.updated_at || null,
@@ -234,9 +195,7 @@ const normalizeArenaItem = (item, context = {}) => {
         source,
         linkUrl: source?.url || null,
         imageUrl: extractImage(item),
-        imageVersions: extractImageVersions(item.image),
         imageAlt: item.image?.alt_text || null,
-        imageAspectRatio: Number.isFinite(item.image?.aspect_ratio) ? item.image.aspect_ratio : null,
         attachment: extractAttachment(item),
         embed: extractEmbed(item),
         channel,
@@ -246,7 +205,17 @@ const normalizeArenaItem = (item, context = {}) => {
     };
 };
 
-const fetchChannelBlocks = async (slug, signal, onProgress, token) => {
+// Are.na answers 401 for a channel that is private or does not exist, and one
+// failing channel fails the whole refresh, so the error names the channel.
+const fetchChannelBlocks = (slug, signal, onProgress, token) =>
+    fetchChannelBlocksUnlabelled(slug, signal, onProgress, token).catch((error) => {
+        if (error?.status && typeof error.message === "string") {
+            error.message = `Channel "${slug}": ${error.message}`;
+        }
+        throw error;
+    });
+
+const fetchChannelBlocksUnlabelled = async (slug, signal, onProgress, token) => {
     const [channel, firstPage] = await Promise.all([
         fetchArenaChannel(slug, { signal, token }),
         fetchArenaChannelContentsPage(slug, { page: 1, per: PER_PAGE, sort: "position_asc", signal, token })
@@ -350,12 +319,32 @@ export const buildCache = async ({
     );
     channelResults.forEach(addBlocks);
 
+    // What each source contributed, so Settings can show how the pool formed.
+    // A block found in two sources counts in both.
+    const usable = (blocks) => blocks.filter((block) => BLOCK_TYPES.includes(block.kind || block.type));
+    const channelCounts = {};
+    const channelTitles = {};
+    allChannelSlugs.forEach((slug, index) => {
+        const blocks = channelResults[index] || [];
+        channelCounts[slug] = usable(blocks).length;
+        const title = blocks.find((block) => block.sourceChannel?.title)?.sourceChannel.title;
+        if (title) {
+            channelTitles[slug] = title;
+        }
+    });
+
+    let foundBlockIds = [];
     if (blockIds.length) {
-        addBlocks(await fetchBlocksById(blockIds, signal, token));
+        const blocks = await fetchBlocksById(blockIds, signal, token);
+        addBlocks(blocks);
+        foundBlockIds = usable(blocks).map((block) => `${block.id}`);
     }
 
+    let feedCount = 0;
     if (includeFeed && token) {
-        addBlocks(await fetchFeedBlocks(token, signal));
+        const blocks = await fetchFeedBlocks(token, signal);
+        addBlocks(blocks);
+        feedCount = usable(blocks).length;
     }
 
     return {
@@ -367,7 +356,11 @@ export const buildCache = async ({
             manualChannels: channelSlugs,
             accountChannels: accountChannelSlugs,
             blockIds,
-            feed: Boolean(includeFeed && token)
+            feed: Boolean(includeFeed && token),
+            channelCounts,
+            channelTitles,
+            foundBlockIds,
+            feedCount
         }
     };
 };

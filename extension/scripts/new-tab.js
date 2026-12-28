@@ -9,6 +9,7 @@ import { getBlockMetaItems, hostnameFromUrl } from "./customization.js";
 import { createBarRenderer } from "./bar-customization.js";
 import { createBlockLayout } from "./block-layout.js";
 import { classifySettingsChanges } from "./settings-model.js";
+import { MENU_INTENT, isHeadingToSubmenu } from "./menu-intent.js";
 
 const RESIZE_DEBOUNCE = 150;
 const BOOKMARK_MENU_OFFSET = 4;
@@ -36,6 +37,9 @@ const sanitizeErrorLabel = (message) => {
     if (lower.includes("timeout") || lower.includes("aborted") ||
         lower.includes("abort") || lower.includes("timed out")) {
         return "Timeout";
+    }
+    if (/^Channel "/.test(message) && /\((401|403|404)\)/.test(message)) {
+        return "Channel unavailable";
     }
     if (/\(401\)/.test(message) || /\(403\)/.test(message)) {
         return "Auth error";
@@ -101,6 +105,9 @@ let resizeTimer = null;
 let renderRequestToken = 0;
 let bookmarkResizeObserver = null;
 const openBookmarkFolders = new Set();
+// The last two pointer positions: the older one is the safe-zone apex.
+const pointerTrail = [null, null];
+const rowIntent = { row: null, timer: null, startedAt: 0 };
 
 const barView = createBarRenderer({
     header: elements.header,
@@ -249,6 +256,7 @@ function wireEvents() {
     }
     elements.cacheButton?.addEventListener("click", () => triggerCacheRefresh("manual"));
     document.addEventListener("pointerdown", handleDocumentPointerDown, true);
+    document.addEventListener("pointermove", trackPointer, { passive: true });
     document.addEventListener("keydown", handleDocumentKeyDown);
     document.addEventListener("visibilitychange", () => barView.render());
 }
@@ -372,6 +380,7 @@ const createMenuController = ({ host, trigger, menu, level, openClass, position,
         closeBookmarkMenusFromLevel(level + 1);
         trigger.setAttribute("aria-expanded", "false");
         host.classList.remove(openClass);
+        for (const row of menu.querySelectorAll(".is-hovered")) row.classList.remove("is-hovered");
         setMenuHidden(menu, true);
         isOpen = false;
         openBookmarkFolders.delete(controller);
@@ -402,21 +411,25 @@ const createMenuController = ({ host, trigger, menu, level, openClass, position,
         menu.remove();
     };
 
-    const controller = { level, position, open, close, destroy };
+    const controller = { level, host, menu, position, open, close, destroy };
 
     trigger.addEventListener("click", (event) => {
         event.preventDefault();
         event.stopPropagation();
-        if (isOpen) {
+        // A submenu row only opens: hover may already have opened it, and a
+        // click that closed it again would feel broken.
+        if (isOpen && !hoverOpens) {
             close();
         } else {
-            open(focusOnClick);
+            open(focusOnClick && event.detail === 0);
         }
     });
 
     if (hoverOpens) {
-        trigger.addEventListener("pointerenter", () => open());
-        trigger.addEventListener("focus", () => open());
+        // Pointer hover is handled by the row intent below; this is for keyboard focus.
+        trigger.addEventListener("focus", () => {
+            if (trigger.matches(":focus-visible")) open();
+        });
     }
 
     trigger.addEventListener("keydown", (event) => {
@@ -494,13 +507,13 @@ function buildBookmarkMenu(nodes, level = 0) {
             menu.appendChild(divider);
             continue;
         }
-        if (child.url) {
-            menu.appendChild(createBookmarkMenuLink(child));
-        } else if (child.children?.length) {
-            const folderItem = createBookmarkMenuFolder(child, level + 1);
-            if (folderItem) {
-                menu.appendChild(folderItem);
-            }
+        const row = child.url
+            ? createBookmarkMenuLink(child)
+            : child.children?.length ? createBookmarkMenuFolder(child, level + 1) : null;
+        if (row) {
+            row.addEventListener("pointerenter", (event) => handleRowEnter(row, level, event));
+            row.addEventListener("pointerleave", () => handleRowLeave(row));
+            menu.appendChild(row);
         }
     }
 
@@ -552,6 +565,78 @@ const createBookmarkMenuFolder = (node, level) => {
     item.appendChild(button);
     return item;
 };
+
+function trackPointer(event) {
+    pointerTrail[0] = pointerTrail[1];
+    pointerTrail[1] = { x: event.clientX, y: event.clientY };
+}
+
+// The open submenu of the menu at `level`, unless it belongs to `row` itself.
+function openChildMenu(level, row) {
+    for (const controller of openBookmarkFolders) {
+        if (controller.level === level + 1 && controller.host !== row) return controller;
+    }
+    return null;
+}
+
+function isRowInSafeZone(row, level, pointer) {
+    const child = openChildMenu(level, row);
+    if (!child) return false;
+    const latest = pointerTrail[1];
+    const apex = latest && (latest.x !== pointer.x || latest.y !== pointer.y) ? latest : pointerTrail[0];
+    return isHeadingToSubmenu({
+        apex,
+        pointer,
+        parentRect: row.parentElement.getBoundingClientRect(),
+        submenuRect: child.menu.getBoundingClientRect()
+    });
+}
+
+function cancelRowIntent() {
+    clearTimeout(rowIntent.timer);
+    rowIntent.row = null;
+    rowIntent.timer = null;
+}
+
+// Highlight the row, then open its submenu, or close a sibling's for a plain row.
+function activateRow(row, level) {
+    cancelRowIntent();
+    row.classList.add("is-hovered");
+    if (row.__bookmarkController) {
+        row.__bookmarkController.open();
+    } else {
+        closeBookmarkMenusFromLevel(level + 1);
+    }
+}
+
+function handleRowEnter(row, level, event) {
+    cancelRowIntent();
+    if (event.pointerType === "touch") {
+        activateRow(row, level);
+        return;
+    }
+    const pointer = { x: event.clientX, y: event.clientY };
+    // Rows crossed on the way to an open submenu do not light up.
+    if (!isRowInSafeZone(row, level, pointer)) row.classList.add("is-hovered");
+
+    rowIntent.row = row;
+    rowIntent.startedAt = performance.now();
+    const check = () => {
+        if (rowIntent.row !== row) return;
+        const waited = performance.now() - rowIntent.startedAt;
+        if (pointerTrail[1] && waited < MENU_INTENT.safeWindow && isRowInSafeZone(row, level, pointerTrail[1])) {
+            rowIntent.timer = setTimeout(check, MENU_INTENT.recheckInterval);
+            return;
+        }
+        activateRow(row, level);
+    };
+    rowIntent.timer = setTimeout(check, MENU_INTENT.openDelay);
+}
+
+function handleRowLeave(row) {
+    row.classList.remove("is-hovered");
+    if (rowIntent.row === row) cancelRowIntent();
+}
 
 function cleanupBookmarkElement(element) {
     element.__bookmarkController?.destroy();
@@ -676,7 +761,13 @@ function updateCacheSummaryTooltip() {
     const relativeTime = timestamp ? formatRelativeTime(timestamp) : null;
 
     let tooltip;
-    if (!blockCount) {
+    if (state.cacheMeta.state === CACHE_STATE.error && state.cacheMeta.lastError) {
+        tooltip = `Last refresh failed: ${state.cacheMeta.lastError}`;
+        if (relativeTime) {
+            tooltip += `\nLast refresh: ${relativeTime}`;
+        }
+        tooltip += "\nClick to try again.";
+    } else if (!blockCount) {
         tooltip = "No cached blocks yet.";
         if (relativeTime) {
             tooltip += `\nLast refresh: ${relativeTime}`;

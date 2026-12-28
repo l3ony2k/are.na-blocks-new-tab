@@ -44,7 +44,7 @@ export function createBlockLayout({ container, contentArea, renderCard }) {
     }
 
     function applyTileSize(tileSize) {
-        const isCompact = tileSize <= TILE_SIZE_MAP.s;
+        const isCompact = isCompactTileSize(tileSize);
         container.style.setProperty("--tile-size", `${tileSize}px`);
         container.style.setProperty("--block-title-size", isCompact ? "0.9rem" : "1rem");
         container.style.setProperty("--block-meta-size", isCompact ? "0.6rem" : "0.7rem");
@@ -75,9 +75,15 @@ export function createBlockLayout({ container, contentArea, renderCard }) {
         );
         const startSize = Math.max(AUTO_TILE_MIN, largestUsefulSize);
         let fallback = null;
+        let cannotFit = null;
 
         for (let tileSize = startSize; tileSize >= AUTO_TILE_MIN; tileSize -= AUTO_TILE_STEP) {
             const candidateSize = Math.max(AUTO_TILE_MIN, tileSize);
+            // Skipping a size is safe only when no layout could fit it; the
+            // AUTO_TILE_MIN fallback below re-measures if the last step is skipped.
+            if (cannotFit?.(candidateSize)) {
+                continue;
+            }
             applyTileSize(candidateSize);
             const cardHeights = cards.map((card) => card.getBoundingClientRect().height);
             const candidates = layouts.map((rows) => measureLayout(rows, cardHeights, candidateSize, viewport, padding));
@@ -93,6 +99,7 @@ export function createBlockLayout({ container, contentArea, renderCard }) {
             if (candidateSize === AUTO_TILE_MIN) {
                 fallback = chooseLeastOverflowingLayout(candidates, viewport);
             }
+            cannotFit = createFitLowerBound(layouts, cardHeights, candidateSize, viewport, padding);
         }
 
         if (!fallback) {
@@ -103,6 +110,26 @@ export function createBlockLayout({ container, contentArea, renderCard }) {
         }
 
         return { tileSize: AUTO_TILE_MIN, layout: fallback };
+    }
+
+    // Every card is a fixed tile-size preview plus chrome and a line-clamped info
+    // block. Narrowing a card never shortens its info, so within one font regime
+    // the space a card needs beyond the tile size can only grow as tiles shrink.
+    // That gives a lower bound on each card height at smaller sizes, and lets the
+    // search skip, without a forced layout, sizes no layout could fit.
+    function createFitLowerBound(layouts, cardHeights, measuredSize, viewport, padding) {
+        const overheads = cardHeights.map((height) => Math.max(0, height - measuredSize - 1));
+        const measuredCompact = isCompactTileSize(measuredSize);
+        return (size) => {
+            if (size >= measuredSize || isCompactTileSize(size) !== measuredCompact) {
+                return false;
+            }
+            const minimumHeights = overheads.map((overhead) => size + overhead);
+            return !layouts.some((rows) => {
+                const bound = measureLayout(rows, minimumHeights, size, viewport, padding);
+                return bound.fitsWidth && bound.fitsHeight;
+            });
+        };
     }
 
     function getBalancedLayouts(count) {
@@ -358,6 +385,10 @@ export function createBlockLayout({ container, contentArea, renderCard }) {
     }
 
     return render;
+}
+
+function isCompactTileSize(tileSize) {
+    return tileSize <= TILE_SIZE_MAP.s;
 }
 
 function emptyLayout() {

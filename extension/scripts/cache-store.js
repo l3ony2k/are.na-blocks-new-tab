@@ -182,18 +182,22 @@ export const readOverview = async () => {
 
 const serializeBytes = (value) => UTF8_ENCODER.encode(JSON.stringify(value)).byteLength;
 
-const prepareCandidate = (candidate) => {
+export const prepareCandidate = (candidate) => {
     const sourceIds = Array.isArray(candidate?.blockIds) ? candidate.blockIds : [];
     const records = [];
+    const seenIds = new Set();
     const typeCounts = emptyTypeCounts();
     const blockIdsByType = emptyBlockIdsByType();
 
     sourceIds.forEach((id) => {
         const block = candidate?.blocksById?.[id];
         const kind = block?.kind || block?.type;
-        if (!block || !BLOCK_TYPES.includes(kind)) {
+        // The store keys records by id, so a repeated id would leave fewer rows
+        // than blockCount and readOverview would discard the whole cache.
+        if (!block || !BLOCK_TYPES.includes(kind) || seenIds.has(`${block.id}`)) {
             return;
         }
+        seenIds.add(`${block.id}`);
         const record = { ...block, id: `${block.id}`, kind, type: kind, cacheOrder: records.length };
         records.push(record);
         typeCounts[kind] += 1;
@@ -319,7 +323,7 @@ export const replace = async (candidate, { budgetBytes } = {}) => {
     return overview;
 };
 
-const sampleWithoutReplacement = (values, count) => {
+export const sampleWithoutReplacement = (values, count) => {
     const sample = [...values];
     const take = Math.min(sample.length, Math.max(0, Math.trunc(Number(count) || 0)));
     for (let index = 0; index < take; index += 1) {

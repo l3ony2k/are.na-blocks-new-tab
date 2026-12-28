@@ -2,9 +2,11 @@ import { addListenerSafe, permissions, runtime } from "./extension-api.js";
 import { hasArenaAuthenticationPermission, isArenaAuthenticationPermissionChange } from "./arena-permission.js";
 import { clear, initialize } from "./cache-store.js";
 import { MESSAGES } from "./constants.js";
-import { cacheLifecycle, serializeCacheError } from "./cache-refresh.js";
+import { buildCache } from "./arena.js";
+import { createBackgroundCacheLifecycle, serializeCacheError } from "./cache-refresh.js";
 import { clearArenaAccountState, getArenaAuth } from "./storage.js";
 
+const cacheLifecycle = createBackgroundCacheLifecycle(buildCache);
 let accountRevocationPromise = null;
 
 const clearRevokedArenaAccount = () => {

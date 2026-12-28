@@ -55,14 +55,55 @@ const normalizeCacheBudgetMb = (value) => {
         : DEFAULT_SETTINGS.cacheBudgetMb;
 };
 
+// Reads what someone typed into the add field: slugs, block IDs or Are.na
+// links, separated by spaces or commas. A link decides its own kind; a bare
+// value takes the kind chosen next to the field.
+export const parseSourceInput = (text, kind = "channel") => {
+    const sources = [];
+    const invalid = [];
+    String(text ?? "").split(/[\s,]+/).filter(Boolean).forEach((token) => {
+        const link = token.match(/^(?:https?:\/\/)?(?:www\.)?are\.na\/([^?#]*)/i);
+        if (link) {
+            const segments = link[1].split("/").filter(Boolean).map((segment) => {
+                try {
+                    return decodeURIComponent(segment);
+                } catch {
+                    return segment;
+                }
+            });
+            if (segments[0]?.toLowerCase() === "block" && /^\d+$/.test(segments[1] || "")) {
+                sources.push({ kind: "block", value: segments[1] });
+            } else if (segments.length >= 2 && segments[0].toLowerCase() !== "block") {
+                sources.push({ kind: "channel", value: segments[1].toLowerCase() });
+            } else {
+                invalid.push(token);
+            }
+        } else if (kind === "block") {
+            const id = token.replace(/^#/, "");
+            if (/^\d+$/.test(id)) {
+                sources.push({ kind: "block", value: id });
+            } else {
+                invalid.push(token);
+            }
+        } else if (/^[\w-]+$/.test(token)) {
+            sources.push({ kind: "channel", value: token.toLowerCase() });
+        } else {
+            invalid.push(token);
+        }
+    });
+    return { sources, invalid };
+};
+
 export const canonicalizeSettings = (value = DEFAULT_SETTINGS) => {
     const source = value && typeof value === "object" ? value : DEFAULT_SETTINGS;
     const filters = normalizeStringArray(source.filters).filter((filter) => BLOCK_TYPES.includes(filter));
+    const channelSlugs = normalizeChannelSlugs(source.channelSlugs);
+    const typedChannels = new Set(channelSlugs);
 
     return {
         ...DEFAULT_SETTINGS,
         ...source,
-        channelSlugs: normalizeChannelSlugs(source.channelSlugs),
+        channelSlugs,
         blockIds: normalizeBlockIds(source.blockIds),
         filters: filters.length ? filters : [...DEFAULT_SETTINGS.filters],
         blockCount: normalizeBlockCount(source.blockCount),
@@ -71,7 +112,10 @@ export const canonicalizeSettings = (value = DEFAULT_SETTINGS) => {
         theme: THEMES.includes(source.theme) ? source.theme : DEFAULT_SETTINGS.theme,
         tileSize: TILE_SIZE_OPTIONS.includes(source.tileSize) ? source.tileSize : DEFAULT_SETTINGS.tileSize,
         includeFeed: Boolean(source.includeFeed),
-        accountChannelSlugs: normalizeChannelSlugs(source.accountChannelSlugs),
+        // A channel lives in one list only. A typed slug wins, because it
+        // survives disconnecting the account and account picks do not.
+        accountChannelSlugs: normalizeChannelSlugs(source.accountChannelSlugs)
+            .filter((slug) => !typedChannels.has(slug)),
         cacheBudgetMb: normalizeCacheBudgetMb(source.cacheBudgetMb),
         barLayout: normalizeBarLayout(source.barLayout),
         dateFormat: normalizeDateFormat(source.dateFormat),

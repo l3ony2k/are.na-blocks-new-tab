@@ -15,6 +15,9 @@ html.theme-light {
     --link-color: #0077cc;
     --meta-color: #555555;
     --shadow-color: rgba(0, 0, 0, 0.2);
+    --danger-color: #cc3333;
+    /* The tick drawn in a checked box, in the box's background colour. */
+    --control-mark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.5 8.5 6.5 11.5 12.5 4.5' fill='none' stroke='%23ffffff' stroke-width='2' stroke-linecap='square'/%3E%3C/svg%3E");
 }
 
 @media (prefers-color-scheme: dark) {
@@ -33,6 +36,7 @@ html.theme-light {
         --link-color: #66b3ff;
         --meta-color: #999999;
         --shadow-color: rgba(0, 0, 0, 0.4);
+        --control-mark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.5 8.5 6.5 11.5 12.5 4.5' fill='none' stroke='%231e1e1e' stroke-width='2' stroke-linecap='square'/%3E%3C/svg%3E");
     }
 }
 
@@ -51,6 +55,7 @@ html.theme-dark {
     --link-color: #66b3ff;
     --meta-color: #999999;
     --shadow-color: rgba(0, 0, 0, 0.4);
+    --control-mark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.5 8.5 6.5 11.5 12.5 4.5' fill='none' stroke='%231e1e1e' stroke-width='2' stroke-linecap='square'/%3E%3C/svg%3E");
 }
 
 /* --- Base Layout ----------------------------------------------------------- */
@@ -89,6 +94,37 @@ body ::selection {
 body ::-moz-selection {
     background-color: var(--text-color);
     color: var(--bg-color);
+}
+
+/* Text selection: the pages are controls, so nothing selects by default and a
+   double-click or drag never highlights labels, buttons or block cards. Only
+   text someone may want to copy opts back in: fields, slugs, account and cache
+   status, notices, dialogs and the About page. */
+body {
+    user-select: none;
+}
+
+input,
+textarea,
+[contenteditable="true"],
+body[data-page="settings"] :is(
+    .settings-lede,
+    .notice,
+    .source-copy,
+    .account-state,
+    .pool-cache-summary,
+    .pool-list,
+    .cache-budget-feedback,
+    .settings-access-warning,
+    .settings-dialog-body,
+    .settings-about,
+    .settings-changelog
+) {
+    user-select: text;
+}
+
+body[data-page="settings"] :is(button, .button, legend, summary) {
+    user-select: none;
 }
 
 #app-shell {
@@ -202,7 +238,6 @@ html[data-page-state="booting"] body[data-page="new-tab"] #bookmark-menu-layer {
     padding: 4px 10px;
     text-decoration: none;
     white-space: nowrap;
-    user-select: none;
     display: inline-flex;
     align-items: center;
     gap: 6px;
@@ -247,7 +282,6 @@ html[data-page-state="booting"] body[data-page="new-tab"] #bookmark-menu-layer {
     font-family: inherit;
     text-decoration: none;
     white-space: nowrap;
-    user-select: none;
     display: inline-flex;
     align-items: center;
     gap: 6px;
@@ -322,9 +356,12 @@ html[data-page-state="booting"] body[data-page="new-tab"] #bookmark-menu-layer {
     white-space: nowrap;
 }
 
-.bookmark-menu-link:hover,
+/* Row highlight follows the hover intent in new-tab.js, not :hover, so rows
+   crossed on the way to an open submenu stay quiet. */
+.bookmark-menu-item.is-hovered > .bookmark-menu-link,
+.bookmark-menu-item.is-hovered > .bookmark-menu-button,
+.bookmark-menu-button[aria-expanded="true"],
 .bookmark-menu-link:focus-visible,
-.bookmark-menu-button:hover,
 .bookmark-menu-button:focus-visible {
     background-color: var(--button-hover);
     outline: none;
@@ -368,16 +405,26 @@ html[data-page-state="booting"] body[data-page="new-tab"] #bookmark-menu-layer {
 }
 
 .button {
+    /* Centred by flex at line-height 1, so the label sits in the middle
+       whatever line-height the surrounding text uses. */
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     background-color: var(--button-bg);
     border: 1px solid var(--internal-border);
     color: var(--text-color);
     font-family: inherit;
     font-size: 12px;
-    padding: 4px 10px;
+    padding: 0 10px;
     cursor: pointer;
     transition: background-color 0.2s ease;
     text-decoration: none;
-    line-height: inherit;
+    line-height: 1;
+    white-space: nowrap;
+}
+
+.button[hidden] {
+    display: none;
 }
 
 .button:hover,
@@ -389,7 +436,7 @@ html[data-page-state="booting"] body[data-page="new-tab"] #bookmark-menu-layer {
 .button--danger-hover:hover,
 .button--danger-hover:focus-visible,
 .button--danger {
-    background-color: #cc3333;
+    background-color: var(--danger-color);
     border-color: #aa2222;
     color: #ffffff;
 }
@@ -397,7 +444,7 @@ html[data-page-state="booting"] body[data-page="new-tab"] #bookmark-menu-layer {
 .button--danger:hover,
 .button--danger:focus-visible {
     background-color: #ee4444;
-    border-color: #cc3333;
+    border-color: var(--danger-color);
 }
 
 .bookmark-link,
@@ -446,7 +493,7 @@ body[data-page="settings"] #header-bar {
 
 #unsaved-indicator {
     font-size: 0.85rem;
-    color: #cc3333;
+    color: var(--danger-color);
     font-weight: 500;
 }
 
@@ -468,7 +515,7 @@ body[data-page="settings"] #header-bar {
 
 /* Dirty state for save buttons */
 .button.is-dirty {
-    background-color: #cc3333;
+    background-color: var(--danger-color);
     border-color: #aa2222;
     color: white;
 }
@@ -476,7 +523,7 @@ body[data-page="settings"] #header-bar {
 .button.is-dirty:hover,
 .button.is-dirty:focus-visible {
     background-color: #ee4444;
-    border-color: #cc3333;
+    border-color: var(--danger-color);
 }
 
 body[data-page="new-tab"] #blocks-container {
@@ -623,7 +670,7 @@ body[data-page="new-tab"] #blocks-container {
     display: flex;
     align-items: center;
     flex-wrap: wrap;
-    gap: 12px;
+    gap: 4px 12px;
     font-size: var(--block-meta-size, 0.7rem);
     color: var(--meta-color);
     letter-spacing: 0;
@@ -684,6 +731,13 @@ body[data-page="new-tab"] #blocks-container {
 
 #footer-bar[hidden] {
     display: none;
+}
+
+#footer-bar .footer-title {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 html.theme-light #header-bar {
@@ -792,7 +846,7 @@ form.settings-form legend {
     padding: 0 6px;
 }
 
-form.settings-form a {
+form.settings-form a:not(.button) {
     color: var(--link-color);
 }
 
@@ -821,104 +875,17 @@ form.settings-form a {
     min-width: 0;
 }
 
+/* Buttons beside a text field match the field's height instead of the 24px
+   bar-button height, so the pair lines up top and bottom. */
+.account-token-row .button,
+.source-add-row .button,
+.account-picker-bar .button {
+    height: auto;
+    align-self: stretch;
+}
+
 .account-token-panel[hidden] {
     display: none;
-}
-
-.tag-editor {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-}
-
-.tag-editor-input {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 6px;
-    min-height: 40px;
-    padding: 5px 7px;
-    border: 1px solid var(--internal-border);
-    background-color: var(--block-bg);
-}
-
-.tag-editor-input:focus-within {
-    border-color: var(--link-color);
-}
-
-.tag-editor-input input {
-    flex: 1 1 180px;
-    min-width: 120px;
-    outline: none;
-    color: var(--text-color);
-}
-
-.tag-list {
-    display: contents;
-}
-
-.source-tag {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    max-width: 100%;
-    padding: 3px 6px 3px 8px;
-    background: var(--button-bg);
-    border: 1px solid var(--internal-border);
-    font-size: 0.86rem;
-    line-height: 1.2;
-}
-
-.source-tag > span {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-
-.source-tag-remove {
-    border: 0;
-    padding: 0 2px;
-    background: transparent;
-    color: var(--meta-color);
-    font-size: 1rem;
-    line-height: 1;
-    cursor: pointer;
-}
-
-.source-tag-remove:hover,
-.source-tag-remove:focus-visible {
-    color: var(--text-color);
-}
-
-.account-feed-option {
-    font-weight: 600;
-}
-
-.account-channel-header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    margin-top: 8px;
-}
-
-.account-channel-title {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    min-width: 0;
-    flex: 1;
-}
-
-.channel-filter {
-    width: min(310px, 100%);
-    min-width: 130px;
-    padding: 5px 8px;
-    font-size: 0.86rem;
-}
-
-.account-channel-header .setting-label {
-    margin: 0;
 }
 
 .channel-picker {
@@ -931,11 +898,15 @@ form.settings-form a {
 }
 
 .channel-option {
+    /* The picker is a scrolling flex column; without this a long list
+       squeezes every row below its content height. */
+    flex: none;
     display: grid;
     grid-template-columns: auto minmax(0, 1fr);
-    gap: 10px;
-    align-items: start;
-    padding: 9px 10px;
+    gap: 12px;
+    align-items: center;
+    min-height: 48px;
+    padding: 4px 12px;
     border-bottom: 1px solid var(--internal-border);
     cursor: pointer;
 }
@@ -961,9 +932,13 @@ form.settings-form a {
     white-space: nowrap;
 }
 
+.channel-option strong {
+    font-weight: 500;
+}
+
 .channel-option small {
     color: var(--meta-color);
-    font-size: 0.75rem;
+    font-size: 0.78rem;
 }
 
 .channel-picker-empty {
@@ -971,6 +946,231 @@ form.settings-form a {
     padding: 12px;
     color: var(--meta-color);
     font-size: 0.85rem;
+}
+
+.settings-lede {
+    margin: -4px 0 0;
+    color: var(--meta-color);
+    font-size: 0.95rem;
+}
+
+/* --- Sources: one list for everything in the pool -------------------------- */
+.source-list {
+    margin: 0;
+    padding: 0;
+    max-height: 432px;
+    overflow-y: auto;
+    list-style: none;
+    border: 1px solid var(--internal-border);
+}
+
+.source-row {
+    display: grid;
+    grid-template-columns: 64px minmax(0, 1fr) auto 28px;
+    align-items: center;
+    gap: 12px;
+    min-height: 48px;
+    padding: 4px 4px 4px 12px;
+    border-bottom: 1px solid var(--internal-border);
+}
+
+.source-row:last-child {
+    border-bottom: none;
+}
+
+.source-kind,
+.source-copy small,
+.source-status {
+    color: var(--meta-color);
+    font-size: 0.78rem;
+}
+
+.source-copy {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.source-copy strong,
+.source-copy small {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.source-copy strong {
+    font-weight: 500;
+}
+
+.source-status {
+    font-variant-numeric: tabular-nums;
+    text-align: right;
+    white-space: nowrap;
+}
+
+.source-status[data-tone="pending"] {
+    color: var(--text-color);
+}
+
+.source-status[data-tone="pending"]::before {
+    content: "+ ";
+}
+
+.source-status[data-tone="error"],
+.notice[data-state="error"] {
+    color: var(--danger-color);
+}
+
+.source-remove {
+    width: 28px;
+    height: 28px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--meta-color);
+    font-family: inherit;
+    font-size: 1rem;
+    line-height: 1;
+    cursor: pointer;
+    transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.source-remove:hover,
+.source-remove:focus-visible {
+    background-color: var(--button-bg);
+    border-color: var(--internal-border);
+    color: var(--text-color);
+    outline: none;
+}
+
+.source-empty {
+    padding: 16px 12px;
+    color: var(--meta-color);
+    font-size: 0.86rem;
+}
+
+.source-total {
+    margin: -4px 0 0;
+    color: var(--meta-color);
+    font-size: 0.82rem;
+    font-variant-numeric: tabular-nums;
+}
+
+.source-add {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding-top: 12px;
+    border-top: 1px dashed var(--internal-border);
+}
+
+.source-add-row,
+.account-picker-bar {
+    display: flex;
+    align-items: stretch;
+    gap: 8px;
+}
+
+.source-add-row input,
+.account-picker-bar input {
+    flex: 1;
+    min-width: 0;
+}
+
+/* Match the switch beside it instead of the larger form text. */
+.source-add-row input[type="text"],
+.account-picker-bar input[type="search"] {
+    font-size: 0.86rem;
+}
+
+/* Two options that read as one control, like a switch. */
+.segmented {
+    display: inline-flex;
+    flex: 0 0 auto;
+    border: 1px solid var(--internal-border);
+    background-color: var(--block-bg);
+}
+
+.segmented label {
+    position: relative;
+    display: flex;
+}
+
+.segmented input {
+    position: absolute;
+    opacity: 0;
+    pointer-events: none;
+}
+
+.segmented label > span {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 0 12px;
+    color: var(--meta-color);
+    font-size: 0.86rem;
+    cursor: pointer;
+    transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.segmented label + label > span {
+    border-left: 1px solid var(--internal-border);
+}
+
+.segmented label:hover > span {
+    color: var(--text-color);
+}
+
+.segmented input:checked + span {
+    background-color: var(--button-bg);
+    color: var(--text-color);
+}
+
+.segmented input:focus-visible + span {
+    outline: 1px solid var(--text-color);
+    outline-offset: -3px;
+}
+
+.segmented-count {
+    color: var(--meta-color);
+    font-variant-numeric: tabular-nums;
+}
+
+.account-connect-prompt {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+}
+
+.account-connect-prompt .notice {
+    margin: 0;
+}
+
+.account-connect-prompt .button {
+    flex: 0 0 auto;
+}
+
+.account-picker {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.account-connect-prompt[hidden],
+.account-picker[hidden] {
+    display: none;
+}
+
+.pool-cache-actions {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 16px;
+}
+
+.pool-cache-actions .pool-details {
+    flex: 1;
+    min-width: 0;
 }
 
 .pool-summary-fieldset {
@@ -1060,12 +1260,6 @@ form.settings-form a {
     flex: 0 0 auto;
 }
 
-.pool-summary-grid {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 24px;
-}
-
 .pool-details summary {
     display: flex;
     align-items: center;
@@ -1079,6 +1273,303 @@ form.settings-form a {
 
 .pool-details summary::-webkit-details-marker {
     display: none;
+}
+
+/* --- Drawn form controls ---------------------------------------------------
+   Checks, radios, sliders and selects share one look: square 1px frames in
+   the text colours, no system blue, and the same focus outline. */
+input[type="checkbox"],
+input[type="radio"] {
+    appearance: none;
+    -webkit-appearance: none;
+    flex: 0 0 auto;
+    width: 16px;
+    height: 16px;
+    margin: 0;
+    border: 1px solid var(--meta-color);
+    background: var(--block-bg) center / 14px 14px no-repeat;
+    color: var(--text-color);
+    cursor: pointer;
+    transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+input[type="radio"] {
+    border-radius: 50%;
+}
+
+input[type="checkbox"]:hover,
+input[type="radio"]:hover {
+    border-color: var(--text-color);
+}
+
+input[type="checkbox"]:checked {
+    border-color: var(--text-color);
+    background-color: var(--text-color);
+    background-image: var(--control-mark);
+}
+
+input[type="radio"]:checked {
+    border-color: var(--text-color);
+    background-image: radial-gradient(circle, var(--text-color) 0 3.5px, transparent 4px);
+}
+
+input[type="checkbox"]:focus-visible,
+input[type="radio"]:focus-visible {
+    outline: 1px solid var(--text-color);
+    outline-offset: 2px;
+}
+
+input[type="checkbox"]:disabled,
+input[type="radio"]:disabled,
+input[type="range"]:disabled {
+    opacity: 0.4;
+    cursor: default;
+}
+
+/* The slider fills its track up to the thumb from --fill, set by script. */
+input[type="range"] {
+    --fill: 0%;
+    appearance: none;
+    -webkit-appearance: none;
+    height: 20px;
+    margin: 0;
+    background: transparent;
+    cursor: pointer;
+}
+
+input[type="range"]:focus-visible {
+    outline: none;
+}
+
+input[type="range"]::-webkit-slider-runnable-track {
+    height: 2px;
+    background: linear-gradient(to right, var(--text-color) var(--fill), var(--internal-border) var(--fill));
+}
+
+input[type="range"]::-moz-range-track {
+    height: 2px;
+    background: var(--internal-border);
+}
+
+input[type="range"]::-moz-range-progress {
+    height: 2px;
+    background: var(--text-color);
+}
+
+input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    width: 14px;
+    height: 14px;
+    margin-top: -6px;
+    border: 1px solid var(--text-color);
+    border-radius: 0;
+    background: var(--block-bg);
+    transition: background-color 0.15s ease;
+}
+
+input[type="range"]::-moz-range-thumb {
+    box-sizing: border-box;
+    width: 14px;
+    height: 14px;
+    border: 1px solid var(--text-color);
+    border-radius: 0;
+    background: var(--block-bg);
+    transition: background-color 0.15s ease;
+}
+
+input[type="range"]:hover::-webkit-slider-thumb {
+    background: var(--button-bg);
+}
+
+input[type="range"]:hover::-moz-range-thumb {
+    background: var(--button-bg);
+}
+
+input[type="range"]:active::-webkit-slider-thumb {
+    background: var(--text-color);
+}
+
+input[type="range"]:active::-moz-range-thumb {
+    background: var(--text-color);
+}
+
+input[type="range"]:focus-visible::-webkit-slider-thumb {
+    outline: 1px solid var(--text-color);
+    outline-offset: 2px;
+}
+
+input[type="range"]:focus-visible::-moz-range-thumb {
+    outline: 1px solid var(--text-color);
+    outline-offset: 2px;
+}
+
+::placeholder {
+    color: var(--meta-color);
+    opacity: 1;
+}
+
+/* Text fields get the same focus frame instead of the system ring. */
+input[type="text"]:focus,
+input[type="search"]:focus,
+input[type="number"]:focus,
+input[type="password"]:focus {
+    outline: none;
+    border-color: var(--text-color);
+}
+
+/* Drawn select, see scripts/custom-select.js. */
+.select {
+    position: relative;
+    min-width: 0;
+}
+
+.select-trigger {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    width: 100%;
+    min-width: 0;
+    padding: 6px 10px 6px 8px;
+    border: 1px solid var(--internal-border);
+    background-color: var(--block-bg);
+    color: var(--text-color);
+    font-family: inherit;
+    font-size: 1rem;
+    line-height: normal;
+    text-align: left;
+    cursor: pointer;
+    transition: border-color 0.15s ease;
+}
+
+.select-trigger:hover {
+    border-color: var(--meta-color);
+}
+
+.select-trigger:focus-visible,
+.select.is-open .select-trigger {
+    outline: none;
+    border-color: var(--text-color);
+}
+
+.select-trigger:disabled {
+    opacity: 0.4;
+    cursor: default;
+}
+
+.select-value {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.select-chevron {
+    display: flex;
+    flex: 0 0 auto;
+    color: var(--meta-color);
+    transition: transform 0.15s ease, color 0.15s ease;
+}
+
+.select-chevron svg,
+.select-check svg {
+    width: 12px;
+    height: 12px;
+}
+
+.select-trigger:hover .select-chevron,
+.select.is-open .select-chevron {
+    color: var(--text-color);
+}
+
+.select.is-open .select-chevron {
+    transform: rotate(180deg);
+}
+
+.select-menu {
+    --enter-y: -4px;
+    position: absolute;
+    top: calc(100% + 4px);
+    left: 0;
+    right: 0;
+    z-index: 30;
+    max-height: 264px;
+    margin: 0;
+    padding: 4px;
+    overflow-y: auto;
+    list-style: none;
+    border: 1px solid var(--block-border);
+    background-color: var(--block-bg);
+    box-shadow: 0 6px 16px var(--shadow-color);
+    transform-origin: top center;
+    animation: select-menu-in 0.12s ease-out;
+}
+
+.select-menu.is-above {
+    --enter-y: 4px;
+    top: auto;
+    bottom: calc(100% + 4px);
+    transform-origin: bottom center;
+}
+
+.select-menu[hidden] {
+    display: none;
+}
+
+@keyframes select-menu-in {
+    from {
+        opacity: 0;
+        transform: translateY(var(--enter-y));
+    }
+}
+
+.select-option {
+    display: grid;
+    grid-template-columns: 12px minmax(0, 1fr);
+    align-items: center;
+    gap: 8px;
+    min-height: 32px;
+    padding: 4px 8px;
+    color: var(--text-color);
+    font-size: 0.95rem;
+    cursor: pointer;
+}
+
+.select-option > span:last-child {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.select-option.is-active {
+    background-color: var(--button-bg);
+}
+
+.select-check {
+    display: flex;
+    visibility: hidden;
+}
+
+.select-option[aria-selected="true"] {
+    font-weight: 500;
+}
+
+.select-option[aria-selected="true"] .select-check {
+    visibility: visible;
+}
+
+.select-option[aria-disabled="true"] {
+    opacity: 0.4;
+    cursor: default;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .select-menu {
+        animation: none;
+    }
+
+    .select-chevron {
+        transition: none;
+    }
 }
 
 .pool-toggle-icon {
@@ -1289,13 +1780,6 @@ select {
     color: var(--text-color);
 }
 
-.tag-editor-input input[type="text"],
-.tag-editor-input input[type="search"] {
-    padding: 4px 2px;
-    border: none;
-    background: transparent;
-}
-
 .slider-field {
     display: flex;
     align-items: center;
@@ -1304,7 +1788,6 @@ select {
 
 .slider-field input[type="range"] {
     flex: 1;
-    accent-color: var(--block-border);
 }
 
 .slider-field output {
@@ -1524,6 +2007,17 @@ select {
         gap: 8px;
     }
 
+    /* The footer title truncates instead of pushing the repo link to a
+       second line that the fixed-height shell cuts off. */
+    body[data-page="settings"] #footer-bar {
+        flex-wrap: nowrap;
+        gap: 8px;
+    }
+
+    body[data-page="settings"] #footer-bar .button {
+        flex-shrink: 0;
+    }
+
     body[data-page="settings"] #save-all-button {
         margin-left: auto;
     }
@@ -1606,24 +2100,31 @@ select {
         flex-direction: column;
     }
 
-    .account-channel-header {
-        align-items: stretch;
-        flex-direction: column;
+    .source-row {
+        grid-template-columns: minmax(0, 1fr) auto 28px;
     }
 
-    .account-channel-title {
-        align-items: stretch;
-        flex-direction: column;
-        gap: 6px;
+    .source-kind {
+        display: none;
     }
 
-    .channel-filter {
-        width: 100%;
+    .source-row[data-kind="block"] .source-copy strong::before {
+        content: "Block ";
     }
 
-    .pool-summary-grid {
-        grid-template-columns: 1fr;
-        gap: 16px;
+    .source-add-row,
+    .account-connect-prompt,
+    .pool-cache-actions {
+        flex-wrap: wrap;
+    }
+
+    .source-add-row input {
+        flex-basis: 100%;
+        order: 2;
+    }
+
+    .source-add-row .button {
+        order: 3;
     }
 
     .pool-cache-summary,

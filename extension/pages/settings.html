@@ -31,85 +31,49 @@
                     <form class="settings-form" id="settings-form">
                         <section class="settings-page" id="sources" data-settings-page="sources" aria-labelledby="sources-heading">
                             <h2 class="settings-section-heading" id="sources-heading">Sources</h2>
-                            <fieldset class="pool-summary-fieldset">
-                                <legend>Current random pool</legend>
-                                <div class="pool-cache-summary">
-                                    <p><strong id="current-pool-total">0</strong> cached blocks</p>
-                                    <p><span id="current-pool-size">~ 0 B</span> · <span id="current-pool-budget">25 MiB budget</span></p>
-                                    <p id="cache-info">No cache yet</p>
-                                </div>
-                                <div class="cache-approval-notice" id="cache-approval-notice" role="status" hidden>
-                                    <span>Refresh waiting for storage approval.</span>
-                                    <button class="button" id="review-cache-approval" type="button">Review</button>
-                                </div>
-                                <div class="pool-type-overview">
-                                    <div class="pool-chart-wrap">
-                                        <canvas id="current-pool-chart" width="240" height="240" role="img" aria-label="Block types in the current random pool"></canvas>
-                                    </div>
-                                    <ul class="pool-type-legend" id="current-pool-type-legend" aria-label="Block type counts"></ul>
-                                </div>
-                                <div class="pool-summary-grid">
-                                    <details class="pool-details" id="pool-channels-details">
-                                        <summary><span class="pool-toggle-icon" aria-hidden="true"></span>Channels (<span id="current-pool-channel-count">0</span>)</summary>
-                                        <ul class="pool-list" id="current-pool-channels"></ul>
-                                    </details>
-                                    <details class="pool-details" id="pool-blocks-details">
-                                        <summary><span class="pool-toggle-icon" aria-hidden="true"></span>Blocks (<span id="current-pool-block-count">0</span>)</summary>
-                                        <ul class="pool-list" id="current-pool-blocks"></ul>
-                                        <button class="button pool-show-more" id="pool-show-more" type="button" hidden>Show 100 more</button>
-                                    </details>
-                                </div>
-                                <button class="button" id="manage-cache-button" type="button" aria-haspopup="dialog" aria-controls="manage-cache-dialog">Manage cache</button>
-                            </fieldset>
+                            <p class="settings-lede">Each new tab picks blocks at random from everything listed here.</p>
 
-                            <fieldset id="manual-sources-fieldset">
-                                <legend>Manual sources</legend>
-                                <div class="tag-editor">
-                                    <label class="setting-label" for="channel-slugs">Channel slugs</label>
-                                    <div class="tag-editor-input">
-                                        <div class="tag-list" id="channel-slugs-tags" aria-live="polite"></div>
-                                        <input id="channel-slugs" name="channelSlugs" type="text" autocomplete="off" placeholder="Type a slug or ID, then press Enter" />
-                                    </div>
-                                </div>
+                            <fieldset class="pool-sources-fieldset" id="pool-sources-fieldset">
+                                <legend>In your pool</legend>
+                                <ul class="source-list" id="source-list" aria-label="Sources in your pool"></ul>
+                                <p class="source-total" id="source-total"></p>
 
-                                <div class="tag-editor">
-                                    <label class="setting-label" for="block-ids">Block IDs</label>
-                                    <div class="tag-editor-input">
-                                        <div class="tag-list" id="block-ids-tags" aria-live="polite"></div>
-                                        <input id="block-ids" name="blockIds" type="text" inputmode="numeric" autocomplete="off" placeholder="Type a block ID, then press Enter" />
+                                <div class="source-add">
+                                    <label class="setting-label" for="source-input">Add a source</label>
+                                    <div class="source-add-row">
+                                        <div class="segmented" role="radiogroup" aria-label="Source type">
+                                            <label><input type="radio" name="sourceKind" value="channel" checked /><span>Channel</span></label>
+                                            <label><input type="radio" name="sourceKind" value="block" /><span>Block</span></label>
+                                        </div>
+                                        <input id="source-input" type="text" autocomplete="off" spellcheck="false" placeholder="Slug or Are.na link" aria-describedby="source-add-note" />
+                                        <button class="button" id="source-add-button" type="button">Add</button>
                                     </div>
+                                    <span class="notice" id="source-add-note" aria-live="polite">Paste a link such as are.na/lok/ephemeral-visions or are.na/block/40240825</span>
                                 </div>
                             </fieldset>
 
-                            <fieldset id="account-sources-fieldset" disabled>
-                                <legend>Account sources</legend>
-                                <label class="inline account-feed-option">
-                                    <input id="include-feed" name="includeFeed" type="checkbox" />
-                                    <span>Include my Are.na feed</span>
-                                </label>
-                                <span class="notice">The most recent feed items are added to the cached source pool.</span>
-
-                                <div class="account-channel-header">
-                                    <div class="account-channel-title">
-                                        <p class="setting-label">My channels</p>
-                                        <input class="channel-filter" id="owned-channel-filter" type="search" placeholder="Type here to filter channels" aria-label="Filter my channels" />
+                            <fieldset class="account-sources-fieldset" id="account-sources-fieldset">
+                                <legend>From your Are.na account</legend>
+                                <div class="account-connect-prompt" id="account-connect-prompt">
+                                    <p class="notice">Connect your account to add your own and followed channels, including private ones, and your feed.</p>
+                                    <a class="button" href="#account" id="account-connect-link">Connect account</a>
+                                </div>
+                                <div class="account-picker" id="account-picker" hidden>
+                                    <label class="inline">
+                                        <input id="include-feed" name="includeFeed" type="checkbox" />
+                                        <span>Include my feed</span>
+                                    </label>
+                                    <div class="account-picker-bar">
+                                        <div class="segmented" role="radiogroup" aria-label="Channel list">
+                                            <label><input type="radio" name="catalogView" value="owned" checked /><span>Mine <span class="segmented-count" id="owned-channel-count"></span></span></label>
+                                            <label><input type="radio" name="catalogView" value="followed" /><span>Following <span class="segmented-count" id="followed-channel-count"></span></span></label>
+                                        </div>
+                                        <input class="channel-filter" id="channel-filter" type="search" placeholder="Filter" aria-label="Filter channels" />
+                                        <button class="button" id="reload-account-channels" type="button">Reload</button>
                                     </div>
-                                    <button class="button" id="reload-account-channels" type="button">Reload channels</button>
+                                    <div class="channel-picker" id="account-channel-picker"></div>
+                                    <span class="notice" id="account-channel-note"></span>
                                 </div>
-                                <div class="channel-picker" id="owned-channel-picker">
-                                    <p class="channel-picker-empty">Connect your account to load channels.</p>
-                                </div>
-
-                                <div class="account-channel-header">
-                                    <div class="account-channel-title">
-                                        <p class="setting-label">Followed channels</p>
-                                        <input class="channel-filter" id="followed-channel-filter" type="search" placeholder="Type here to filter channels" aria-label="Filter followed channels" />
-                                    </div>
-                                </div>
-                                <div class="channel-picker" id="followed-channel-picker">
-                                    <p class="channel-picker-empty">Connect your account to load channels.</p>
-                                </div>
-                                <span class="notice" id="account-channel-note"></span>
                             </fieldset>
 
                             <fieldset>
@@ -122,12 +86,39 @@
                                     <label class="inline"><input type="checkbox" name="filters" value="Embed" /> <span>Embed</span></label>
                                     <label class="inline"><input type="checkbox" name="filters" value="Channel" /> <span>Channel</span></label>
                                 </div>
-                                <span class="notice">Only the types you checked will be shown.</span>
+                                <span class="notice">New tabs show only the checked types. Changing them does not refetch.</span>
                             </fieldset>
 
                             <div class="settings-actions settings-actions--compact settings-actions--cache">
-                                <button class="button source-save-button" type="button" id="save-refresh">Save &amp; Refresh</button>
+                                <button class="button source-save-button" type="button" id="save-refresh">Save &amp; refresh</button>
                             </div>
+
+                            <fieldset class="pool-summary-fieldset">
+                                <legend>Cache</legend>
+                                <div class="pool-cache-summary">
+                                    <p><strong id="current-pool-total">0</strong> blocks cached</p>
+                                    <p><span id="current-pool-size">~ 0 B</span> of <span id="current-pool-budget">25 MiB</span></p>
+                                    <p id="cache-info">No cache yet</p>
+                                </div>
+                                <div class="cache-approval-notice" id="cache-approval-notice" role="status" hidden>
+                                    <span>Refresh waiting for storage approval</span>
+                                    <button class="button" id="review-cache-approval" type="button">Review</button>
+                                </div>
+                                <div class="pool-type-overview">
+                                    <div class="pool-chart-wrap">
+                                        <canvas id="current-pool-chart" width="240" height="240" role="img" aria-label="Block types in the current random pool"></canvas>
+                                    </div>
+                                    <ul class="pool-type-legend" id="current-pool-type-legend" aria-label="Block type counts"></ul>
+                                </div>
+                                <div class="pool-cache-actions">
+                                    <details class="pool-details" id="pool-blocks-details">
+                                        <summary><span class="pool-toggle-icon" aria-hidden="true"></span><span>Browse cached blocks</span></summary>
+                                        <ul class="pool-list" id="current-pool-blocks"></ul>
+                                        <button class="button pool-show-more" id="pool-show-more" type="button" hidden>Show 100 more</button>
+                                    </details>
+                                    <button class="button" id="manage-cache-button" type="button" aria-haspopup="dialog" aria-controls="manage-cache-dialog">Manage cache</button>
+                                </div>
+                            </fieldset>
                         </section>
 
                         <section class="settings-page" id="account" data-settings-page="account" aria-labelledby="account-heading">
@@ -179,10 +170,10 @@
 
                                 <div class="bar-editor">
                                     <div class="bar-slot-grid">
-                                        <label for="top-left-component">Top Left component
+                                        <label for="top-left-component">Top left
                                             <select id="top-left-component" data-bar-slot="top.left"></select>
                                         </label>
-                                        <label for="top-right-component">Top Right component
+                                        <label for="top-right-component">Top right
                                             <select id="top-right-component" data-bar-slot="top.right"></select>
                                         </label>
                                     </div>
@@ -190,10 +181,10 @@
 
                                 <div class="bar-editor">
                                     <div class="bar-slot-grid">
-                                        <label for="bottom-left-component">Bottom Left component
+                                        <label for="bottom-left-component">Bottom left
                                             <select id="bottom-left-component" data-bar-slot="bottom.left"></select>
                                         </label>
-                                        <label for="bottom-right-component">Bottom Right component
+                                        <label for="bottom-right-component">Bottom right
                                             <select id="bottom-right-component" data-bar-slot="bottom.right"></select>
                                         </label>
                                     </div>
@@ -280,10 +271,10 @@
                                 <p>
                                     <strong>are.na blocks new tab</strong> swaps the default new tab for a curated selection of Are.na content. Each new tab pulls blocks from the sources you enable.
                                 </p>
-                                <h4>How manual sources work</h4>
-                                <p>Use <em>channel slugs</em> to pull blocks from public channels, and add individual <em>block IDs</em> when you want precise picks.</p>
-                                <p>Channel example: <code>https://www.are.na/lok/ephemeral-visions</code> → <code>ephemeral-visions</code></p>
-                                <p>Block example: <code>https://www.are.na/block/40240825</code> → <code>40240825</code></p>
+                                <h4>How sources work</h4>
+                                <p>Add any public channel or single block by pasting its Are.na link, or type a channel slug or block ID. Connect your account to pick from your own and followed channels, including private ones.</p>
+                                <p>Channel example: <code>https://www.are.na/lok/ephemeral-visions</code> or <code>ephemeral-visions</code></p>
+                                <p>Block example: <code>https://www.are.na/block/40240825</code> or <code>40240825</code></p>
                                 <h4>New to Are.na?</h4>
                                 <p>
                                     Are.na is a creative research platform for collecting ideas, references, and projects. Visit
@@ -302,6 +293,11 @@
                             <fieldset class="settings-changelog">
                                 <legend>Changelog</legend>
                                 <ul class="changelog-list">
+                                    <li class="changelog-item">
+                                        <span class="changelog-version">v0.2.3</span>
+                                        <span class="changelog-date">2026-12-08</span>
+                                        <span class="changelog-desc">Clearer sources: one pool list with per-source counts, add by link, no duplicate channels. Faster new tab layout, smaller cache, name the channel when a refresh fails, and fix a refresh race and several display glitches</span>
+                                    </li>
                                     <li class="changelog-item">
                                         <span class="changelog-version">v0.2.2</span>
                                         <span class="changelog-date">2026-08-26</span>
@@ -415,7 +411,7 @@
             </main>
 
             <footer id="footer-bar">
-                <span>are.na blocks new tab · settings</span>
+                <span class="footer-title">are.na blocks new tab · settings</span>
                 <a class="button" href="https://github.com/l3ony2k/are.na-blocks-new-tab" target="_blank" rel="noopener">Project repo</a>
             </footer>
 
@@ -489,7 +485,7 @@
             >
                 <div class="settings-dialog-body">
                     <h2 id="disconnect-arena-dialog-title">Disconnect your Are.na account?</h2>
-                    <p id="disconnect-arena-dialog-description">You may lose account-related sources and cached account content. After disconnecting, only your manual sources will remain active.</p>
+                    <p id="disconnect-arena-dialog-description">Channels you picked from your account and your feed leave the pool. Channels and blocks you added yourself stay.</p>
                 </div>
                 <div class="settings-dialog-actions">
                     <button class="button" id="disconnect-arena-cancel" type="button">Keep connected</button>

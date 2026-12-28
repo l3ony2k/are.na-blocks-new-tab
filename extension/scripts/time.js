@@ -21,6 +21,7 @@ export const formatRelativeTime = (timestamp) => {
     const months = Math.floor(days / 30);
     if (months < 12) return `${months} mo${months === 1 ? "" : "s"} ago`;
 
-    const years = Math.floor(days / 365);
+    // 360-364 days is past 12 months but not yet 365 days; round up to a year.
+    const years = Math.max(1, Math.floor(days / 365));
     return `${years} yr${years === 1 ? "" : "s"} ago`;
 };

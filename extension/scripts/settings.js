@@ -19,7 +19,8 @@ import {
 import { connectArenaAccount, loadArenaAccountCatalog } from "./arena-account.js";
 import { requestArenaAuthenticationPermission } from "./arena-permission.js";
 import { createBarEditor } from "./bar-customization.js";
-import { canonicalizeSettings, classifySettingsChanges } from "./settings-model.js";
+import { enhanceSelects } from "./custom-select.js";
+import { canonicalizeSettings, classifySettingsChanges, parseSourceInput } from "./settings-model.js";
 import { applyTheme } from "./theme.js";
 import { formatRelativeTime } from "./time.js";
 import { runtimeCacheLifecycle } from "./cache-refresh.js";
@@ -41,6 +42,8 @@ const state = {
     ownedTotal: 0,
     followedTotal: 0,
     catalogLoaded: false,
+    catalogFailed: false,
+    catalogView: "owned",
     manualChannelSlugs: [],
     manualBlockIds: [],
     accountChannelSelection: new Set(),
@@ -59,8 +62,13 @@ let cacheClockTimer = null;
 const elements = {
     form: document.getElementById("settings-form"),
     contentArea: document.getElementById("content-area"),
-    channelSlugs: document.getElementById("channel-slugs"),
-    blockIds: document.getElementById("block-ids"),
+    sourceList: document.getElementById("source-list"),
+    sourceTotal: document.getElementById("source-total"),
+    sourceInput: document.getElementById("source-input"),
+    sourceAddButton: document.getElementById("source-add-button"),
+    sourceAddNote: document.getElementById("source-add-note"),
+    sourceKindRadios: document.querySelectorAll("input[name='sourceKind']"),
+    poolSourcesFieldset: document.getElementById("pool-sources-fieldset"),
     blockCount: document.getElementById("block-count"),
     blockCountOutput: document.getElementById("block-count-output"),
     tileSize: document.getElementById("tile-size"),
@@ -101,20 +109,18 @@ const elements = {
     accountTokenPanel: document.getElementById("account-token-panel"),
     reloadAccountChannelsButton: document.getElementById("reload-account-channels"),
     accountSummary: document.getElementById("account-summary"),
-    accountSourcesFieldset: document.getElementById("account-sources-fieldset"),
-    ownedChannelPicker: document.getElementById("owned-channel-picker"),
-    followedChannelPicker: document.getElementById("followed-channel-picker"),
+    accountConnectPrompt: document.getElementById("account-connect-prompt"),
+    accountConnectLink: document.getElementById("account-connect-link"),
+    accountPicker: document.getElementById("account-picker"),
+    accountChannelPicker: document.getElementById("account-channel-picker"),
     accountChannelNote: document.getElementById("account-channel-note"),
-    ownedChannelFilter: document.getElementById("owned-channel-filter"),
-    followedChannelFilter: document.getElementById("followed-channel-filter"),
-    channelSlugsTags: document.getElementById("channel-slugs-tags"),
-    blockIdsTags: document.getElementById("block-ids-tags"),
-    currentPoolChannels: document.getElementById("current-pool-channels"),
+    catalogViewRadios: document.querySelectorAll("input[name='catalogView']"),
+    channelFilter: document.getElementById("channel-filter"),
+    ownedChannelCount: document.getElementById("owned-channel-count"),
+    followedChannelCount: document.getElementById("followed-channel-count"),
     currentPoolBlocks: document.getElementById("current-pool-blocks"),
     currentPoolChart: document.getElementById("current-pool-chart"),
     currentPoolTypeLegend: document.getElementById("current-pool-type-legend"),
-    currentPoolChannelCount: document.getElementById("current-pool-channel-count"),
-    currentPoolBlockCount: document.getElementById("current-pool-block-count"),
     currentPoolTotal: document.getElementById("current-pool-total"),
     currentPoolSize: document.getElementById("current-pool-size"),
     currentPoolBudget: document.getElementById("current-pool-budget"),
@@ -139,9 +145,10 @@ const elements = {
     cacheApprovalQuota: document.getElementById("cache-approval-quota"),
     cacheApprovalKeepButton: document.getElementById("cache-approval-keep"),
     cacheApprovalReviewSourcesButton: document.getElementById("cache-approval-review-sources"),
-    cacheApprovalIncreaseButton: document.getElementById("cache-approval-increase"),
-    manualSourcesFieldset: document.getElementById("manual-sources-fieldset")
+    cacheApprovalIncreaseButton: document.getElementById("cache-approval-increase")
 };
+
+const SOURCE_HINT = "Paste a link such as are.na/lok/ephemeral-visions or are.na/block/40240825";
 
 const TILE_SIZE_LABEL_MAP = {
     auto: "Auto",
@@ -167,6 +174,7 @@ const barEditor = createBarEditor({
     dateFormatField: elements.dateFormatField,
     timeFormatField: elements.timeFormatField
 });
+enhanceSelects(document);
 
 const sanitizeErrorLabel = (message) => {
     if (!message || typeof message !== "string") {
@@ -178,6 +186,12 @@ const sanitizeErrorLabel = (message) => {
     }
     if (lower.includes("timeout") || lower.includes("aborted") || /\(504\)/.test(message)) {
         return "Timeout";
+    }
+    // Are.na answers 401 for a private or misspelled channel even without a
+    // token, so name the channel instead of blaming the token.
+    const channel = message.match(/Channel "([^"]+)"/)?.[1];
+    if (channel && /\((401|403|404)\)/.test(message)) {
+        return `Channel "${channel}" is private or missing`;
     }
     if (/\(401\)/.test(message) || /\(403\)/.test(message)) {
         return "Invalid or unauthorized token";
@@ -263,7 +277,11 @@ async function hydrateState() {
 }
 
 function populateForm(settings = state.settings) {
-    syncManualSourceTags(settings);
+    syncSourceState(settings);
+    if (elements.sourceInput) {
+        elements.sourceInput.value = "";
+    }
+    setSourceNote();
     if (elements.blockCount) {
         elements.blockCount.value = String(settings.blockCount);
         updateBlockCountOutput();
@@ -303,8 +321,8 @@ function populateForm(settings = state.settings) {
     });
     updateSettingsAccessWarning();
 
-    renderAccountCatalog(new Set(settings.accountChannelSlugs));
-    state.accountChannelSelection = new Set(settings.accountChannelSlugs);
+    renderAccountCatalog();
+    renderSourceList();
 }
 
 function wireEvents() {
@@ -372,23 +390,31 @@ function wireEvents() {
         scrollToSettingsSection(readSectionFromHash(), { behavior: getSettingsScrollBehavior(), updateHash: false });
     });
 
-    [elements.channelSlugs, elements.blockIds, elements.showHeader, elements.showFooter, elements.includeFeed].forEach((control) => {
-        control?.addEventListener("input", updateDirtyState);
+    [elements.showHeader, elements.showFooter].forEach((control) => {
         control?.addEventListener("change", updateDirtyState);
     });
+    elements.includeFeed?.addEventListener("change", handleSourcesChanged);
     elements.filters.forEach((checkbox) => checkbox.addEventListener("change", () => {
         updateDirtyState();
         renderPoolTypeOverview();
+        renderSourceTotal();
     }));
-    elements.ownedChannelPicker?.addEventListener("change", handleAccountChannelChange);
-    elements.followedChannelPicker?.addEventListener("change", handleAccountChannelChange);
-    [elements.channelSlugs, elements.blockIds].forEach((input) => {
-        input?.addEventListener("keydown", handleManualTagKeydown);
-        input?.addEventListener("blur", handleManualTagCommit);
+    elements.sourceAddButton?.addEventListener("click", handleSourceAdd);
+    elements.sourceInput?.addEventListener("keydown", (event) => {
+        if (event.key === "Enter") {
+            event.preventDefault();
+            handleSourceAdd();
+        }
     });
-    [elements.ownedChannelFilter, elements.followedChannelFilter].forEach((input) => {
-        input?.addEventListener("input", handleChannelFilterInput);
-    });
+    elements.sourceKindRadios.forEach((radio) => radio.addEventListener("change", updateSourceInputHint));
+    elements.sourceList?.addEventListener("click", handleSourceRemove);
+    elements.accountConnectLink?.addEventListener("click", handleConnectPromptClick);
+    elements.accountChannelPicker?.addEventListener("change", handleAccountChannelChange);
+    elements.catalogViewRadios.forEach((radio) => radio.addEventListener("change", () => {
+        state.catalogView = radio.value;
+        renderAccountCatalog();
+    }));
+    elements.channelFilter?.addEventListener("input", () => renderAccountCatalog());
 
     storage?.onChanged?.addListener(handleStorageChange);
 }
@@ -470,97 +496,282 @@ function getSelectedTheme() {
     return checkedValues(elements.themeRadios)[0] || DEFAULT_SETTINGS.theme;
 }
 
-function handleChannelFilterInput() {
-    renderAccountCatalog(new Set(getSelectedAccountChannelSlugs()));
+function getSourceKind() {
+    return checkedValues(elements.sourceKindRadios)[0] || "channel";
 }
 
-function splitManualInput(value) {
-    return String(value || "")
-        .split(/[\s,]+/)
-        .map(item => item.trim())
-        .filter(Boolean);
+function getPoolChannelSlugs() {
+    return [...new Set([...state.manualChannelSlugs, ...getSelectedAccountChannelSlugs()])];
 }
 
-function getManualTagValues(kind) {
-    return kind === "block" ? state.manualBlockIds : state.manualChannelSlugs;
+function syncSourceState(settings) {
+    state.manualChannelSlugs = [...settings.channelSlugs];
+    state.manualBlockIds = [...settings.blockIds];
+    state.accountChannelSelection = new Set(settings.accountChannelSlugs);
 }
 
-function setManualTagValues(kind, values) {
-    const unique = [...new Set(values.map(value => String(value).trim()).filter(Boolean))];
-    if (kind === "block") {
-        state.manualBlockIds = unique;
-        renderManualTags(elements.blockIdsTags, unique, kind);
-    } else {
-        state.manualChannelSlugs = unique;
-        renderManualTags(elements.channelSlugsTags, unique, kind);
-    }
+// Re-renders everything that shows the pool after any source edit.
+function handleSourcesChanged() {
+    renderSourceList();
+    renderAccountCatalog();
     updateDirtyState();
 }
 
-function syncManualSourceTags(settings) {
-    state.manualChannelSlugs = [...settings.channelSlugs];
-    state.manualBlockIds = [...settings.blockIds];
-    if (elements.channelSlugs) {
-        elements.channelSlugs.value = "";
-    }
-    if (elements.blockIds) {
-        elements.blockIds.value = "";
-    }
-    renderManualTags(elements.channelSlugsTags, state.manualChannelSlugs, "channel");
-    renderManualTags(elements.blockIdsTags, state.manualBlockIds, "block");
-}
-
-function renderManualTags(container, values, kind) {
-    if (!container) {
+function setSourceNote(message = SOURCE_HINT, tone = "") {
+    if (!elements.sourceAddNote) {
         return;
     }
-    container.replaceChildren();
-    values.forEach((value) => {
-        const tag = document.createElement("span");
-        tag.className = "source-tag";
-        tag.dataset.value = value;
-        const label = document.createElement("span");
-        label.textContent = value;
-        const remove = document.createElement("button");
-        remove.type = "button";
-        remove.className = "source-tag-remove";
-        remove.setAttribute("aria-label", `Remove ${value}`);
-        remove.textContent = "×";
-        remove.addEventListener("click", () => {
-            setManualTagValues(kind, getManualTagValues(kind).filter(item => item !== value));
-        });
-        tag.append(label, remove);
-        container.appendChild(tag);
+    elements.sourceAddNote.textContent = message;
+    elements.sourceAddNote.dataset.state = tone;
+}
+
+function updateSourceInputHint() {
+    if (elements.sourceInput) {
+        elements.sourceInput.placeholder = getSourceKind() === "block" ? "Block ID or Are.na link" : "Slug or Are.na link";
+    }
+}
+
+const listNames = (values) => values.length > 2
+    ? `${values.slice(0, 2).join(", ")} and ${values.length - 2} more`
+    : values.join(" and ");
+
+function handleSourceAdd() {
+    const text = elements.sourceInput?.value || "";
+    if (!text.trim()) {
+        elements.sourceInput?.focus();
+        return;
+    }
+    const { sources, invalid } = parseSourceInput(text, getSourceKind());
+    const channels = new Set(getPoolChannelSlugs());
+    const blocks = new Set(state.manualBlockIds);
+    const added = [];
+    const duplicates = [];
+    sources.forEach(({ kind, value }) => {
+        const known = kind === "block" ? blocks : channels;
+        const label = kind === "block" ? `block ${value}` : value;
+        if (known.has(value)) {
+            duplicates.push(label);
+            return;
+        }
+        known.add(value);
+        (kind === "block" ? state.manualBlockIds : state.manualChannelSlugs).push(value);
+        added.push(label);
     });
+    // Unreadable text stays in the field so it can be corrected.
+    elements.sourceInput.value = invalid.join(" ");
+    const notes = [];
+    if (added.length) {
+        notes.push(`Added ${listNames(added)}, fetched when you save`);
+    }
+    if (duplicates.length) {
+        notes.push(`${listNames(duplicates)} ${duplicates.length === 1 ? "is" : "are"} already in your pool`);
+    }
+    if (invalid.length) {
+        notes.push(`Could not read ${listNames(invalid)}`);
+    }
+    setSourceNote(notes.join(" · "), invalid.length && !added.length ? "error" : "");
+    if (added.length) {
+        handleSourcesChanged();
+    }
 }
 
-function commitManualInput(input, kind) {
-    const values = splitManualInput(input?.value);
-    if (!values.length) {
+function handleSourceRemove(event) {
+    const button = event.target.closest("button[data-remove-kind]");
+    if (!button) {
         return;
     }
-    setManualTagValues(kind, [...getManualTagValues(kind), ...values]);
-    input.value = "";
+    const { removeKind: kind, value } = button.dataset;
+    if (kind === "block") {
+        state.manualBlockIds = state.manualBlockIds.filter((id) => id !== value);
+    } else if (kind === "feed") {
+        elements.includeFeed.checked = false;
+    } else {
+        state.manualChannelSlugs = state.manualChannelSlugs.filter((slug) => slug !== value);
+        state.accountChannelSelection.delete(value);
+    }
+    const buttons = [...elements.sourceList.querySelectorAll("button[data-remove-kind]")];
+    const index = buttons.indexOf(button);
+    handleSourcesChanged();
+    const remaining = elements.sourceList.querySelectorAll("button[data-remove-kind]");
+    (remaining[Math.min(index, remaining.length - 1)] || elements.sourceInput)?.focus();
 }
 
-function handleManualTagKeydown(event) {
-    if (event.key !== "Enter" && event.key !== ",") {
-        return;
-    }
+function handleConnectPromptClick(event) {
     event.preventDefault();
-    handleManualTagCommit(event);
+    scrollToSettingsSection("account", { behavior: getSettingsScrollBehavior() });
+    elements.arenaToken?.focus({ preventScroll: true });
 }
 
-function handleManualTagCommit(event) {
-    const kind = event.currentTarget === elements.blockIds ? "block" : "channel";
-    commitManualInput(event.currentTarget, kind);
+function getFailedChannelSlug() {
+    if (state.cacheMeta.state !== CACHE_STATE.error) {
+        return null;
+    }
+    return String(state.cacheMeta.lastError || "").match(/Channel "([^"]+)"/)?.[1] || null;
+}
+
+function getCatalogChannel(slug) {
+    const owned = state.ownedChannels.find((channel) => channel.slug === slug);
+    if (owned) {
+        return { ...owned, origin: "your channel" };
+    }
+    const followed = state.followedChannels.find((channel) => channel.slug === slug);
+    return followed ? { ...followed, origin: "following" } : null;
+}
+
+const plural = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`;
+
+function createSourceRow({ kind, kindLabel, title, meta, status, statusTone = "", statusTitle = "", value, removeLabel }) {
+    const item = document.createElement("li");
+    item.className = "source-row";
+    item.dataset.kind = kind;
+    const kindNode = document.createElement("span");
+    kindNode.className = "source-kind";
+    kindNode.textContent = kindLabel;
+    const copy = document.createElement("span");
+    copy.className = "source-copy";
+    const titleNode = document.createElement("strong");
+    titleNode.textContent = title;
+    const metaNode = document.createElement("small");
+    metaNode.textContent = meta;
+    copy.append(titleNode, metaNode);
+    const statusNode = document.createElement("span");
+    statusNode.className = "source-status";
+    statusNode.textContent = status;
+    if (statusTone) {
+        statusNode.dataset.tone = statusTone;
+    }
+    if (statusTitle) {
+        statusNode.title = statusTitle;
+    }
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "source-remove";
+    remove.dataset.removeKind = kind;
+    remove.dataset.value = value;
+    remove.setAttribute("aria-label", removeLabel);
+    remove.textContent = "×";
+    item.append(kindNode, copy, statusNode, remove);
+    return item;
+}
+
+function renderSourceList() {
+    if (!elements.sourceList) {
+        return;
+    }
+    const sources = state.overview?.sources || {};
+    const cached = Boolean(state.overview?.blockCount);
+    const cachedChannels = new Set(cached ? sources.channels || [] : []);
+    const cachedBlocks = new Set(cached ? sources.blockIds || [] : []);
+    const channelCounts = sources.channelCounts || null;
+    const channelTitles = sources.channelTitles || {};
+    const failedSlug = getFailedChannelSlug();
+    const accountSlugs = getSelectedAccountChannelSlugs();
+    const rows = [];
+
+    const statusFor = (slug) => {
+        if (slug === failedSlug) {
+            return { status: "failed", statusTone: "error", statusTitle: state.cacheMeta.lastError || "" };
+        }
+        if (!cachedChannels.has(slug)) {
+            return { status: "new", statusTone: "pending", statusTitle: "Fetched when you save" };
+        }
+        if (channelCounts && Number.isFinite(channelCounts[slug])) {
+            return { status: plural(channelCounts[slug], "block") };
+        }
+        return { status: "cached" };
+    };
+
+    const channelRow = (slug, origin) => {
+        const catalog = getCatalogChannel(slug);
+        const title = catalog?.title || channelTitles[slug] || "";
+        return createSourceRow({
+            kind: "channel",
+            kindLabel: "Channel",
+            title: title || slug,
+            meta: title ? `${slug} · ${origin}` : origin,
+            value: slug,
+            removeLabel: `Remove ${title || slug} from your pool`,
+            ...statusFor(slug)
+        });
+    };
+
+    state.manualChannelSlugs.forEach((slug) => rows.push(channelRow(slug, "added by you")));
+    accountSlugs.forEach((slug) => rows.push(channelRow(slug, getCatalogChannel(slug)?.origin || "from your account")));
+
+    state.manualBlockIds.forEach((id) => {
+        let status = { status: "new", statusTone: "pending", statusTitle: "Fetched when you save" };
+        if (cachedBlocks.has(id)) {
+            status = Array.isArray(sources.foundBlockIds) && !sources.foundBlockIds.includes(id)
+                ? { status: "missing", statusTone: "error", statusTitle: "Are.na returned no block with this ID" }
+                : { status: "1 block" };
+        }
+        rows.push(createSourceRow({
+            kind: "block",
+            kindLabel: "Block",
+            title: id,
+            meta: "added by you",
+            value: id,
+            removeLabel: `Remove block ${id} from your pool`,
+            ...status
+        }));
+    });
+
+    if (state.auth.token && elements.includeFeed?.checked) {
+        const feedStatus = cached && sources.feed
+            ? { status: Number.isFinite(sources.feedCount) ? plural(sources.feedCount, "block") : "cached" }
+            : { status: "new", statusTone: "pending", statusTitle: "Fetched when you save" };
+        rows.push(createSourceRow({
+            kind: "feed",
+            kindLabel: "Feed",
+            title: "Your feed",
+            meta: "latest items · from your account",
+            value: "feed",
+            removeLabel: "Remove your feed from your pool",
+            ...feedStatus
+        }));
+    }
+
+    elements.sourceList.replaceChildren(...rows);
+    if (!rows.length) {
+        const empty = document.createElement("li");
+        empty.className = "source-empty";
+        empty.textContent = "Nothing here yet. Add a channel below and new tabs will draw from it.";
+        elements.sourceList.appendChild(empty);
+    }
+    renderSourceTotal();
+}
+
+function renderSourceTotal() {
+    if (!elements.sourceTotal) {
+        return;
+    }
+    const blockCount = state.overview?.blockCount || 0;
+    if (!blockCount) {
+        elements.sourceTotal.textContent = "Nothing cached yet · Save & refresh to fetch these sources";
+        return;
+    }
+    const counts = getPoolTypeCounts();
+    const matching = [...getActivePoolTypes()].reduce((total, type) => total + (counts[type] || 0), 0);
+    const parts = [`${plural(blockCount, "block")} cached`, `${matching} match your filters`];
+    const sources = state.overview?.sources || {};
+    if (sources.channelCounts) {
+        const summed = Object.values(sources.channelCounts).reduce((total, count) => total + count, 0) +
+            (sources.foundBlockIds?.length || 0) + (sources.feedCount || 0);
+        if (summed > blockCount) {
+            parts.push("blocks in more than one source count once");
+        }
+    }
+    if (state.sourcesDirty) {
+        parts.push("changes apply when you save");
+    }
+    elements.sourceTotal.textContent = parts.join(" · ");
 }
 
 function gatherSourceSettings() {
     const filters = checkedValues(elements.filters);
     return {
-        channelSlugs: [...state.manualChannelSlugs, ...splitManualInput(elements.channelSlugs?.value)],
-        blockIds: [...state.manualBlockIds, ...splitManualInput(elements.blockIds?.value)],
+        channelSlugs: [...state.manualChannelSlugs],
+        blockIds: [...state.manualBlockIds],
         filters: filters.length ? filters : [...BLOCK_TYPES],
         includeFeed: Boolean(state.auth.token && elements.includeFeed?.checked),
         accountChannelSlugs: getSelectedAccountChannelSlugs()
@@ -625,6 +836,9 @@ async function handleSourcesSave(event) {
     if (state.working) {
         return;
     }
+    if (elements.sourceInput?.value.trim()) {
+        handleSourceAdd();
+    }
     const nextSettings = { ...state.settings, ...gatherSourceSettings() };
     const changes = classifySettingsChanges(nextSettings, state.settings);
     const settingsChanged = changes.changed;
@@ -633,8 +847,8 @@ async function handleSourcesSave(event) {
     try {
         if (settingsChanged) {
             state.settings = await saveSettings(nextSettings);
-            syncManualSourceTags(state.settings);
-            updateDirtyState();
+            syncSourceState(state.settings);
+            handleSourcesChanged();
         }
         if (shouldRefresh) {
             const summary = await runtimeCacheLifecycle.refresh();
@@ -828,8 +1042,8 @@ function closeCacheApprovalDialog(event) {
 function handleReviewSources(event) {
     event.preventDefault();
     closeCacheApprovalDialog();
-    elements.manualSourcesFieldset?.scrollIntoView({ behavior: getSettingsScrollBehavior(), block: "start" });
-    elements.channelSlugs?.focus({ preventScroll: true });
+    elements.poolSourcesFieldset?.scrollIntoView({ behavior: getSettingsScrollBehavior(), block: "start" });
+    elements.sourceInput?.focus({ preventScroll: true });
 }
 
 async function handleApproveCacheIncrease(event) {
@@ -878,7 +1092,7 @@ async function handleClearCacheConfirm(event) {
         updateDirtyState();
         cacheCleared = true;
         closeClearCacheDialog();
-        showStatus("Cache cleared. Click Save & Refresh to rebuild it.");
+        showStatus("Cache cleared. Save & refresh to rebuild it.");
     } catch (error) {
         console.error("Failed to clear cache", error);
         showStatus(`Clear failed: ${sanitizeErrorLabel(error.message)}`);
@@ -957,10 +1171,9 @@ async function handleDisconnectArenaConfirm(event) {
         state.ownedChannels = [];
         state.followedChannels = [];
         state.catalogLoaded = false;
-        state.accountChannelSelection = new Set();
+        syncSourceState(state.settings);
         renderAccountState();
-        renderAccountCatalog(new Set());
-        updateDirtyState();
+        handleSourcesChanged();
         await clear();
         await refreshOverview();
         await runtimeCacheLifecycle.refresh();
@@ -979,7 +1192,6 @@ async function loadAccountCatalog({ quiet = false } = {}) {
         renderAccountState();
         return;
     }
-    const selected = new Set(getSelectedAccountChannelSlugs());
     if (!quiet) {
         showStatus("Loading account channels...");
     }
@@ -993,15 +1205,18 @@ async function loadAccountCatalog({ quiet = false } = {}) {
         state.ownedTotal = catalog.ownedTotal;
         state.followedTotal = catalog.followedTotal;
         state.catalogLoaded = true;
-        renderAccountCatalog(selected);
+        state.catalogFailed = false;
+        renderAccountCatalog();
+        renderSourceList();
         if (!quiet) {
             showStatus("Account channels loaded.");
         }
     } catch (error) {
         state.catalogLoaded = false;
+        state.catalogFailed = true;
         console.error("Failed to load account channels", error);
         showStatus(`Could not load channels: ${sanitizeErrorLabel(error.message)}`);
-        renderAccountCatalog(new Set(state.settings.accountChannelSlugs));
+        renderAccountCatalog();
     } finally {
         if (elements.reloadAccountChannelsButton) {
             elements.reloadAccountChannelsButton.disabled = false;
@@ -1025,8 +1240,11 @@ function renderAccountState() {
             : "Not connected";
         elements.accountSummary.appendChild(stateLabel);
     }
-    if (elements.accountSourcesFieldset) {
-        elements.accountSourcesFieldset.disabled = !connected;
+    if (elements.accountConnectPrompt) {
+        elements.accountConnectPrompt.hidden = connected;
+    }
+    if (elements.accountPicker) {
+        elements.accountPicker.hidden = !connected;
     }
     if (elements.connectArenaButton) {
         elements.connectArenaButton.hidden = connected;
@@ -1043,33 +1261,32 @@ function renderAccountState() {
     }
 }
 
-function renderAccountCatalog(selected = new Set(state.settings.accountChannelSlugs)) {
-    renderChannelPicker(elements.ownedChannelPicker, state.ownedChannels, selected, "No owned channels found.", elements.ownedChannelFilter?.value);
-    renderChannelPicker(elements.followedChannelPicker, state.followedChannels, selected, "No followed channels found.", elements.followedChannelFilter?.value);
+function renderAccountCatalog() {
+    const followed = state.catalogView === "followed";
+    if (elements.ownedChannelCount) {
+        elements.ownedChannelCount.textContent = state.catalogLoaded ? String(state.ownedTotal || state.ownedChannels.length) : "";
+    }
+    if (elements.followedChannelCount) {
+        elements.followedChannelCount.textContent = state.catalogLoaded ? String(state.followedTotal || state.followedChannels.length) : "";
+    }
+    renderChannelPicker(
+        elements.accountChannelPicker,
+        followed ? state.followedChannels : state.ownedChannels,
+        followed ? "You don't follow any channels yet." : "You have no channels yet.",
+        elements.channelFilter?.value
+    );
     if (elements.accountChannelNote) {
-        const notes = [];
-        if (state.ownedTotal > state.ownedChannels.length) {
-            notes.push(`Showing the first ${state.ownedChannels.length} of ${state.ownedTotal} owned channels.`);
-        }
-        if (state.followedTotal > state.followedChannels.length) {
-            notes.push(`Showing the first ${state.followedChannels.length} of ${state.followedTotal} followed channels.`);
-        }
-        elements.accountChannelNote.textContent = notes.join(" ");
+        const shown = followed ? state.followedChannels.length : state.ownedChannels.length;
+        const total = followed ? state.followedTotal : state.ownedTotal;
+        elements.accountChannelNote.textContent = total > shown ? `Showing the first ${shown} of ${total}` : "";
     }
 }
 
-function renderChannelPicker(container, channels, selected, emptyLabel, query = "") {
+function renderChannelPicker(container, channels, emptyLabel, query = "") {
     if (!container) {
         return;
     }
-    container.innerHTML = "";
-    if (!state.auth.token) {
-        const empty = document.createElement("p");
-        empty.className = "channel-picker-empty";
-        empty.textContent = "Connect your account to load channels.";
-        container.appendChild(empty);
-        return;
-    }
+    container.replaceChildren();
     const normalizedQuery = String(query || "").trim().toLowerCase();
     const visibleChannels = normalizedQuery
         ? channels.filter(channel => `${channel.title} ${channel.slug}`.toLowerCase().includes(normalizedQuery))
@@ -1077,12 +1294,19 @@ function renderChannelPicker(container, channels, selected, emptyLabel, query = 
     if (!visibleChannels.length) {
         const empty = document.createElement("p");
         empty.className = "channel-picker-empty";
-        empty.textContent = state.catalogLoaded
-            ? (channels.length ? "No channels match this filter." : emptyLabel)
-            : "Channels are not loaded yet.";
+        if (state.catalogLoaded) {
+            empty.textContent = channels.length ? "No channels match this filter." : emptyLabel;
+        } else if (state.catalogFailed) {
+            // Ticked channels stay in the pool; only the list failed to load.
+            empty.textContent = "Could not load your channels. Channels already in your pool stay there. Try Reload.";
+        } else {
+            empty.textContent = "Loading channels...";
+        }
         container.appendChild(empty);
         return;
     }
+    const pool = new Set(getPoolChannelSlugs());
+    const typed = new Set(state.manualChannelSlugs);
     visibleChannels.forEach((channel) => {
         const label = document.createElement("label");
         label.className = "channel-option";
@@ -1090,34 +1314,42 @@ function renderChannelPicker(container, channels, selected, emptyLabel, query = 
         input.type = "checkbox";
         input.name = "accountChannelSlugs";
         input.value = channel.slug;
-        input.checked = selected.has(channel.slug);
+        input.checked = pool.has(channel.slug);
         const copy = document.createElement("span");
         const title = document.createElement("strong");
         title.textContent = channel.title;
         const meta = document.createElement("small");
-        const visibility = channel.visibility ? ` · ${channel.visibility}` : "";
-        meta.textContent = `${channel.slug} · ${channel.contentCount} item${channel.contentCount === 1 ? "" : "s"}${visibility}`;
+        const details = [channel.slug, plural(channel.contentCount, "item")];
+        if (channel.visibility) {
+            details.push(channel.visibility);
+        }
+        if (typed.has(channel.slug)) {
+            details.push("added by you");
+        }
+        meta.textContent = details.join(" · ");
         copy.append(title, meta);
         label.append(input, copy);
         container.appendChild(label);
     });
 }
 
+// A tick means "in the pool", wherever the channel was added from, so
+// unticking also removes a channel that was typed in by hand.
 function handleAccountChannelChange(event) {
     const input = event.target.closest("input[name='accountChannelSlugs']");
     if (!input) {
         return;
     }
-    document.querySelectorAll("input[name='accountChannelSlugs']").forEach((candidate) => {
-        if (candidate.value === input.value) {
-            candidate.checked = input.checked;
-        }
-    });
+    const slug = input.value;
     if (input.checked) {
-        state.accountChannelSelection.add(input.value);
+        if (!state.manualChannelSlugs.includes(slug)) {
+            state.accountChannelSelection.add(slug);
+        }
     } else {
-        state.accountChannelSelection.delete(input.value);
+        state.accountChannelSelection.delete(slug);
+        state.manualChannelSlugs = state.manualChannelSlugs.filter((value) => value !== slug);
     }
+    renderSourceList();
     updateDirtyState();
 }
 
@@ -1125,10 +1357,8 @@ function getSelectedAccountChannelSlugs() {
     if (!state.auth.token) {
         return [];
     }
-    if (!state.catalogLoaded) {
-        return [...state.settings.accountChannelSlugs];
-    }
-    return [...state.accountChannelSelection];
+    const typed = new Set(state.manualChannelSlugs);
+    return [...state.accountChannelSelection].filter((slug) => !typed.has(slug));
 }
 
 function handleBarComponentChange(event) {
@@ -1174,7 +1404,7 @@ function updateCacheInfo() {
     renderCacheStatusText();
     elements.currentPoolTotal.textContent = String(state.overview?.blockCount || 0);
     elements.currentPoolSize.textContent = `~ ${formatBytes(state.overview?.estimatedBytes || 0)}`;
-    elements.currentPoolBudget.textContent = `${state.settings.cacheBudgetMb} MiB budget`;
+    elements.currentPoolBudget.textContent = `${state.settings.cacheBudgetMb} MiB`;
     elements.cacheApprovalNotice.hidden = state.cacheMeta.state !== CACHE_STATE.approvalRequired;
     renderCurrentPool();
 }
@@ -1201,19 +1431,11 @@ function renderCacheStatusText() {
 }
 
 function renderCurrentPool() {
-    const sources = state.overview?.sources || {};
-    const channels = Array.isArray(sources.channels) ? sources.channels : [];
-    if (elements.currentPoolChannelCount) {
-        elements.currentPoolChannelCount.textContent = channels.length;
-    }
-    if (elements.currentPoolBlockCount) {
-        elements.currentPoolBlockCount.textContent = state.overview?.blockCount || 0;
-    }
     renderPoolTypeOverview();
-    renderPoolList(elements.currentPoolChannels, channels, "No channels in the current pool.");
-    renderPoolList(elements.currentPoolBlocks, state.poolBlocks, "Open Blocks to inspect the cache.", true);
+    renderPoolList(elements.currentPoolBlocks, state.poolBlocks, "No blocks cached yet.", true);
     elements.poolShowMoreButton.hidden = !elements.poolBlocksDetails?.open ||
         state.poolBlocks.length >= (state.overview?.blockCount || 0);
+    renderSourceList();
 }
 
 function getActivePoolTypes() {
@@ -1408,17 +1630,25 @@ function handleStorageChange(changes, area) {
                 if (elements.includeFeed) {
                     elements.includeFeed.checked = false;
                 }
-                renderAccountCatalog(new Set());
             }
             renderAccountState();
-            updateDirtyState();
+            handleSourcesChanged();
         });
     }
+}
+
+// The drawn slider fills its track up to the thumb from this variable.
+function updateRangeFill(input) {
+    const min = Number(input.min) || 0;
+    const max = Number(input.max) || 100;
+    const fill = max > min ? (Number(input.value) - min) / (max - min) : 0;
+    input.style.setProperty("--fill", `${Math.round(fill * 1000) / 10}%`);
 }
 
 function updateBlockCountOutput() {
     if (elements.blockCountOutput && elements.blockCount) {
         elements.blockCountOutput.textContent = elements.blockCount.value;
+        updateRangeFill(elements.blockCount);
     }
 }
 
@@ -1427,7 +1657,8 @@ function updateTileSizeOutput() {
         return;
     }
     const label = TILE_SIZE_OPTIONS[Number(elements.tileSize.value || 0)] || TILE_SIZE_OPTIONS[0];
-    elements.tileSizeOutput.textContent = label === "auto" ? "AUTO" : label.toUpperCase();
+    elements.tileSizeOutput.textContent = label === "auto" ? "Auto" : label.toUpperCase();
+    updateRangeFill(elements.tileSize);
     elements.tileSize.setAttribute("aria-valuetext", TILE_SIZE_LABEL_MAP[label] || label.toUpperCase());
 }
 
@@ -1439,12 +1670,13 @@ function updateDirtyState() {
     if (elements.saveRefreshButton) {
         elements.saveRefreshButton.textContent = changes.selectionChanged && !changes.sourcesChanged && state.overview?.blockCount
             ? "Save filters"
-            : "Save & Refresh";
+            : "Save & refresh";
     }
     elements.sourceSaveButtons.forEach((button) => button.classList.toggle("is-dirty", state.sourcesDirty));
     elements.displaySaveButton?.classList.toggle("is-dirty", state.displayDirty);
     elements.saveAllButton?.classList.toggle("is-dirty", anyDirty);
     elements.unsavedIndicator?.classList.toggle("hidden", !anyDirty);
+    renderSourceTotal();
     if (anyDirty) {
         window.addEventListener("beforeunload", handleBeforeUnload);
     } else {
@@ -1467,6 +1699,9 @@ async function handleSaveAll(event) {
     if (state.working) {
         return;
     }
+    if (elements.sourceInput?.value.trim()) {
+        handleSourceAdd();
+    }
     const formValues = gatherFormSettings();
     const nextSettings = { ...state.settings, ...formValues };
     const changes = classifySettingsChanges(nextSettings, state.settings);
@@ -1477,9 +1712,9 @@ async function handleSaveAll(event) {
     updateWorking(true, "Saving all settings...");
     try {
         state.settings = await saveSettings(nextSettings);
-        syncManualSourceTags(state.settings);
+        syncSourceState(state.settings);
         applyTheme(state.settings.theme);
-        updateDirtyState();
+        handleSourcesChanged();
         if (changes.sourcesChanged || !state.overview?.blockCount) {
             showStatus("Settings saved. Refreshing cache...");
             const summary = await runtimeCacheLifecycle.refresh();

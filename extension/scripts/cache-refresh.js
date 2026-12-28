@@ -1,4 +1,3 @@
-import { buildCache } from "./arena.js";
 import { hasArenaAuthenticationPermission } from "./arena-permission.js";
 import {
     CACHE_STALE_AFTER_MS,
@@ -43,12 +42,18 @@ export const serializeCacheError = (error) => {
     };
 };
 
-const fetchCandidate = async (settingsOverride = null) => {
+// Pages load the fetch and normalize code only when they refresh themselves,
+// which happens only if the background is unreachable. The background passes
+// a static import instead, because service workers cannot call import().
+const loadBuildCacheDynamically = async () => (await import("./arena.js")).buildCache;
+
+const fetchCandidate = async (loadBuildCache) => {
     const [settings, auth] = await Promise.all([
-        settingsOverride || getSettings(),
+        getSettings(),
         getArenaAuth()
     ]);
     const authenticationAllowed = !auth.token || await hasArenaAuthenticationPermission();
+    const buildCache = await loadBuildCache();
     const candidate = await buildCache({
         channelSlugs: settings.channelSlugs,
         accountChannelSlugs: authenticationAllowed ? settings.accountChannelSlugs : [],
@@ -59,7 +64,7 @@ const fetchCandidate = async (settingsOverride = null) => {
     return { candidate, settings };
 };
 
-const refreshLocal = async ({ settingsOverride = null } = {}) => {
+const refreshLocal = async (loadBuildCache) => {
     const attemptedAt = Date.now();
     await updateCacheState({
         state: CACHE_STATE.working,
@@ -69,7 +74,7 @@ const refreshLocal = async ({ settingsOverride = null } = {}) => {
     });
 
     try {
-        const { candidate, settings } = await fetchCandidate(settingsOverride);
+        const { candidate, settings } = await fetchCandidate(loadBuildCache);
         return await replace(candidate, { budgetBytes: settings.cacheBudgetMb * MEBIBYTE });
     } catch (error) {
         const normalized = normalizeError(error);
@@ -114,27 +119,40 @@ const refreshThroughRuntime = async (options) => {
     throw new CacheRefreshError(error.code, error.message || "Cache refresh did not return a result.", error.details);
 };
 
-const createLifecycle = ({ remote = false } = {}) => {
+const createLifecycle = ({ remote = false, loadBuildCache = loadBuildCacheDynamically } = {}) => {
     let refreshPromise = null;
+    let queuedPromise = null;
 
     const read = () => readOverview();
 
+    const run = async (options) => {
+        if (remote) {
+            const summary = await refreshThroughRuntime(options);
+            if (summary) {
+                return summary;
+            }
+        }
+        return refreshLocal(loadBuildCache);
+    };
+
+    // A running refresh read its settings and token when it started. A request
+    // made meanwhile (new sources saved, account disconnected) must not settle
+    // with that result, so it waits for one trailing refresh shared by every
+    // request that arrives before the current one finishes.
     const refresh = (options = {}) => {
-        if (refreshPromise) {
+        if (!refreshPromise) {
+            refreshPromise = run(options).finally(() => {
+                refreshPromise = null;
+            });
             return refreshPromise;
         }
-        refreshPromise = (async () => {
-            if (remote) {
-                const summary = await refreshThroughRuntime(options);
-                if (summary) {
-                    return summary;
-                }
-            }
-            return refreshLocal(options);
-        })().finally(() => {
-            refreshPromise = null;
-        });
-        return refreshPromise;
+        if (!queuedPromise) {
+            queuedPromise = refreshPromise.catch(() => {}).then(() => {
+                queuedPromise = null;
+                return refresh(options);
+            });
+        }
+        return queuedPromise;
     };
 
     const ensureReady = async () => {
@@ -153,5 +171,7 @@ const createLifecycle = ({ remote = false } = {}) => {
     return Object.freeze({ read, refresh, ensureReady });
 };
 
-export const cacheLifecycle = createLifecycle();
+export const createBackgroundCacheLifecycle = (buildCache) => createLifecycle({
+    loadBuildCache: async () => buildCache
+});
 export const runtimeCacheLifecycle = createLifecycle({ remote: true });
